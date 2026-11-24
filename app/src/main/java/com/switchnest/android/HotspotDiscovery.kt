@@ -1,0 +1,43 @@
+package com.switchnest.android
+import java.net.*
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+object HotspotDiscovery {
+    fun candidates(): List<InterfaceAddress> = NetworkInterface.getNetworkInterfaces().toList()
+        .filter { it.isUp && !it.isLoopback && listOf("ap", "swlan", "softap").any { prefix -> it.name.startsWith(prefix) } }
+        .flatMap { it.interfaceAddresses }
+        .filter { it.address is Inet4Address && it.address.isSiteLocalAddress && it.networkPrefixLength.toInt() in 24..30 }
+    fun hosts(ip: ByteArray, prefix: Int): List<ByteArray> {
+        require(ip.size == 4 && prefix in 24..30)
+        val last = ip[3].toInt() and 255
+        val size = 1 shl (32 - prefix)
+        val base = last and (256 - size)
+        return (base + 1 until base + size - 1).filter { it != last }.map { n -> ip.clone().apply { this[3] = n.toByte() } }
+    }
+    fun find(active: () -> Boolean): List<String> {
+        val iface = candidates().singleOrNull() ?: error("Unique hotspot interface not identified")
+        val source = iface.address
+        val pool = Executors.newFixedThreadPool(12)
+        try {
+            val tasks = hosts(source.address, iface.networkPrefixLength.toInt()).map { raw ->
+                java.util.concurrent.Callable {
+                    if (!active()) return@Callable null
+                    runCatching {
+                        val target = InetAddress.getByAddress(raw)
+                        Socket().use { socket ->
+                            socket.bind(InetSocketAddress(source, 0))
+                            socket.connect(InetSocketAddress(target, 5000), 350)
+                            socket.soTimeout = 500
+                            val input = socket.getInputStream()
+                            val banner = ByteArray(3)
+                            java.io.DataInputStream(input).readFully(banner)
+                            if (String(banner, Charsets.US_ASCII) == "220") target.hostAddress else null
+                        }
+                    }.getOrNull()
+                }
+            }
+            return pool.invokeAll(tasks, 25, TimeUnit.SECONDS).mapNotNull { runCatching { it.get() }.getOrNull() }
+        } finally { pool.shutdownNow() }
+    }
+}
