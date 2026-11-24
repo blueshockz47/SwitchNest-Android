@@ -39,6 +39,39 @@ class MainActivity : ComponentActivity() {
     private var generation = 0
     private var diagnostics by mutableStateOf("Not checked")
     private var checking by mutableStateOf(false)
+    private var dns: DnsService? = null
+    private var dnsStatus by mutableStateOf("DNS stopped")
+    private val ticker = Handler(Looper.getMainLooper())
+    private val refreshDns = object : Runnable {
+        override fun run() {
+            val service = dns ?: return
+            dnsStatus = if (service.isRunning()) "DNS listening; replies: ${service.requests.get()} (routing unverified)" else "DNS listener stopped unexpectedly"
+            if (service.isRunning()) ticker.postDelayed(this, 1000)
+        }
+    }
+    private fun stopDns() {
+        ticker.removeCallbacks(refreshDns)
+        dns?.close()
+        dns = null
+        dnsStatus = "DNS stopped"
+    }
+    private fun startDns(ip: String) {
+        if (ui.state != HotspotState.ACTIVE) return
+        stopDns()
+        try {
+            val parts = ip.split('.')
+            require(parts.size == 4 && parts.all { (it.toIntOrNull() ?: -1) in 0..255 })
+            val address = InetAddress.getByAddress(parts.map { it.toInt().toByte() }.toByteArray()) as Inet4Address
+            val iface = NetworkInterface.getByInetAddress(address)
+            require(iface != null && iface.isUp && !iface.isLoopback && address.isSiteLocalAddress)
+            // Do not expose the resolver on an ordinary upstream interface.
+            require(iface.name.startsWith("ap") || iface.name.startsWith("swlan") || iface.name.startsWith("softap")) { "Hotspot interface cannot be confirmed" }
+            val service = DnsService(address)
+            service.start()
+            dns = service
+            refreshDns.run()
+        } catch (e: Exception) { dnsStatus = "DNS unavailable: ${e.message ?: e.javaClass.simpleName}" }
+    }
     private fun checkNetwork() {
         if (checking || ui.state != HotspotState.ACTIVE) return
         checking = true
@@ -98,6 +131,7 @@ class MainActivity : ComponentActivity() {
                 }
                 override fun onStopped() {
                     if (token != generation) return
+                    stopDns()
                     reservation = null
                     ui = HotspotUi()
                 }
@@ -115,6 +149,7 @@ class MainActivity : ComponentActivity() {
     }
     private fun stopHotspot() {
         generation++
+        stopDns()
         checking = false
         diagnostics = "Not checked"
         reservation?.close()
@@ -127,12 +162,13 @@ class MainActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF65E5AE), background = Color(0xFF10151E), surface = Color(0xFF1A2430))) { Dashboard(ui, ::requestHotspot, ::stopHotspot, diagnostics, checking, ::checkNetwork, ::checkFtp) } }
+        setContent { MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF65E5AE), background = Color(0xFF10151E), surface = Color(0xFF1A2430))) { Dashboard(ui, ::requestHotspot, ::stopHotspot, diagnostics, checking, ::checkNetwork, ::checkFtp, dnsStatus, ::startDns, ::stopDns) } }
     }
 }
 @Composable
-fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnostics: String, checking: Boolean, checkNetwork: () -> Unit, checkFtp: (String) -> Unit) {
+fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnostics: String, checking: Boolean, checkNetwork: () -> Unit, checkFtp: (String) -> Unit, dnsStatus: String, startDns: (String) -> Unit, stopDns: () -> Unit) {
     var ip by remember { mutableStateOf("") }
+    var dnsIp by remember { mutableStateOf("") }
     Scaffold { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("SwitchNest", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
@@ -154,6 +190,10 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
                         OutlinedTextField(value = ip, onValueChange = { ip = it }, label = { Text("Switch 2 IPv4 address") }, singleLine = true)
                         OutlinedButton(onClick = { checkFtp(ip) }, enabled = !checking) { Text("Check Switch FTP") }
                         Text(diagnostics)
+                        OutlinedTextField(value = dnsIp, onValueChange = { dnsIp = it }, label = { Text("Phone hotspot IPv4") }, singleLine = true)
+                        OutlinedButton(onClick = { startDns(dnsIp) }) { Text("Start local DNS") }
+                        OutlinedButton(onClick = stopDns) { Text("Stop local DNS") }
+                        Text(dnsStatus)
                     }
                     Text("Start the FTP server on your Switch 2 before connecting.")
                 }
