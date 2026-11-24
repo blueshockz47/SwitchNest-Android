@@ -1,13 +1,21 @@
 package com.switchnest.android
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -16,20 +24,94 @@ object Foundation {
     val modules = listOf("Offline Hotspot", "FTP Manager", "Homebrew Manager")
     const val connectionStatus = "Not connected"
 }
+enum class HotspotState { OFF, STARTING, ACTIVE, ERROR }
+data class HotspotUi(val state: HotspotState = HotspotState.OFF, val ssid: String = "", val password: String = "", val message: String = "Hotspot stopped")
+
 class MainActivity : ComponentActivity() {
+    private var ui by mutableStateOf(HotspotUi())
+    private var reservation: WifiManager.LocalOnlyHotspotReservation? = null
+    private var generation = 0
+    private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted && !isDestroyed) startHotspot()
+        else if (!isDestroyed) ui = HotspotUi(HotspotState.ERROR, message = "Wi-Fi permission denied")
+    }
+    private fun requestHotspot() {
+        val required = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
+        if (checkSelfPermission(required) == PackageManager.PERMISSION_GRANTED) startHotspot()
+        else permission.launch(required)
+    }
+    private fun startHotspot() {
+        if (ui.state == HotspotState.STARTING || ui.state == HotspotState.ACTIVE) return
+        val token = ++generation
+        ui = HotspotUi(HotspotState.STARTING, message = "Starting local-only hotspot")
+        try {
+            val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            wifi.startLocalOnlyHotspot(object : WifiManager.LocalOnlyHotspotCallback() {
+                override fun onStarted(value: WifiManager.LocalOnlyHotspotReservation) {
+                    if (token != generation || isDestroyed) { value.close(); return }
+                    reservation = value
+                    val credentials = if (Build.VERSION.SDK_INT >= 30) {
+                        val config = value.softApConfiguration
+                        Pair(config.ssid.orEmpty(), config.passphrase.orEmpty())
+                    } else {
+                        @Suppress("DEPRECATION")
+                        val config = value.wifiConfiguration
+                        Pair(config?.SSID.orEmpty(), config?.preSharedKey.orEmpty())
+                    }
+                    ui = HotspotUi(HotspotState.ACTIVE, credentials.first, credentials.second, "Local-only hotspot active; Switch 2 connection not verified")
+                }
+                override fun onStopped() {
+                    if (token != generation) return
+                    reservation = null
+                    ui = HotspotUi()
+                }
+                override fun onFailed(reason: Int) {
+                    if (token != generation) return
+                    reservation = null
+                    ui = HotspotUi(HotspotState.ERROR, message = "Hotspot unavailable (Android error $reason)")
+                }
+            }, Handler(Looper.getMainLooper()))
+        } catch (e: RuntimeException) {
+            ui = HotspotUi(HotspotState.ERROR, message = "Unable to start hotspot: ${e.javaClass.simpleName}")
+        }
+    }
+    private fun stopHotspot() {
+        generation++
+        reservation?.close()
+        reservation = null
+        ui = HotspotUi()
+    }
+    override fun onDestroy() {
+        stopHotspot()
+        super.onDestroy()
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF65E5AE), background = Color(0xFF10151E), surface = Color(0xFF1A2430))) { Dashboard() } }
+        setContent { MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF65E5AE), background = Color(0xFF10151E), surface = Color(0xFF1A2430))) { Dashboard(ui, ::requestHotspot, ::stopHotspot) } }
     }
 }
 @Composable
-fun Dashboard() {
+fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit) {
     Scaffold { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("SwitchNest", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
-            Text("Android Edition • 0.1.0-alpha")
-            Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp)) { Text("Connection status"); Text(Foundation.connectionStatus); Text("Phase 1 — networking not implemented") } }
-            Foundation.modules.forEach { module ->
+            Text("Android Edition • 0.2.0-alpha")
+            Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp)) { Text("Connection status"); Text(hotspot.message) } }
+            OutlinedCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Offline Hotspot", style = MaterialTheme.typography.titleMedium)
+                    if (hotspot.state == HotspotState.ACTIVE) {
+                        Text("SSID: ${hotspot.ssid}")
+                        Text("Password: ${hotspot.password}")
+                        Text("Internet isolation: local-only API; device verification pending")
+                    }
+                    Button(onClick = start, enabled = hotspot.state == HotspotState.OFF || hotspot.state == HotspotState.ERROR) { Text("Start hotspot") }
+                    OutlinedButton(onClick = stop, enabled = hotspot.state == HotspotState.ACTIVE || hotspot.state == HotspotState.STARTING) { Text("Stop hotspot") }
+                    Text("Keep SwitchNest open. Find My Switch IP is planned.")
+                    Text("Start the FTP server on your Switch 2 before connecting.")
+                }
+            }
+            Foundation.modules.drop(1).forEach { module ->
                 OutlinedCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp)) { Text(module, style = MaterialTheme.typography.titleMedium); Text("Planned — not available yet") } }
             }
         }
