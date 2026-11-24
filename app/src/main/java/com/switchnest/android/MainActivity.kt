@@ -71,6 +71,8 @@ class MainActivity : ComponentActivity() {
                     ui = HotspotUi(HotspotState.ERROR, message = "Hotspot unavailable (Android error $reason)")
                 }
             }, Handler(Looper.getMainLooper()))
+        } catch (e: SecurityException) {
+            ui = HotspotUi(HotspotState.ERROR, message = "Required Wi-Fi permission unavailable")
         } catch (e: RuntimeException) {
             ui = HotspotUi(HotspotState.ERROR, message = "Unable to start hotspot: ${e.javaClass.simpleName}")
         }
