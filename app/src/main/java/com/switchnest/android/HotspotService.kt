@@ -12,6 +12,13 @@ class HotspotService : Service() {
             private set
     }
     private var destroyed = false
+    private var retries = 0
+    private val retry = Runnable { if (!destroyed && ui.state == HotspotState.ERROR) startHotspot() }
+    private fun recover(message: String) {
+        stopHotspot()
+        ui = HotspotUi(HotspotState.ERROR, message = message)
+        if (retries < 1) { retries++; ticker.postDelayed(retry, 2000) }
+    }
     var ui by mutableStateOf(HotspotUi())
         private set
     private var reservation: WifiManager.LocalOnlyHotspotReservation? = null
@@ -86,8 +93,9 @@ class HotspotService : Service() {
         Thread {
             val result = runCatching {
                 val addresses = NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }.flatMap { it.inetAddresses.toList() }.filterIsInstance<Inet4Address>().filter { it.isSiteLocalAddress }.map { it.hostAddress.orEmpty() }
+                val hotspot = HotspotDiscovery.candidates().singleOrNull()?.address?.hostAddress ?: "unconfirmed"
                 val port = runCatching { DatagramSocket(null).use { it.bind(InetSocketAddress(InetAddress.getLoopbackAddress(), 53)) } }.isSuccess
-                "Local IPv4 candidates: ${addresses.joinToString().ifEmpty { "none" }}\nUDP 53 loopback bind: ${if (port) "available" else "unavailable"}. Hotspot DNS routing not verified."
+                "Local-only API requested; client internet isolation requires external test.\nHotspot IPv4: $hotspot\nLocal IPv4 candidates: ${addresses.joinToString().ifEmpty { "none" }}\nUDP 53 loopback bind: ${if (port) "available" else "unavailable"}. Hotspot DNS routing not verified."
             }.getOrElse { "Diagnostics unavailable: ${it.javaClass.simpleName}" }
             ticker.post { if (token == generation && !destroyed) { diagnostics = result; checking = false } }
         }.start()
@@ -101,13 +109,14 @@ class HotspotService : Service() {
         checking = true
         val token = generation
         Thread {
-            val result = runCatching { Socket().use { it.connect(InetSocketAddress(address, 5000), 1500); it.soTimeout = 1500; val banner = it.getInputStream().bufferedReader().readLine().orEmpty(); if (banner.startsWith("220")) "FTP service found at $ip:5000; device identity not verified" else "Port reachable, FTP banner not confirmed" } }.getOrElse { "FTP not confirmed at $ip:5000" }
+            val result = runCatching { Socket().use { it.connect(InetSocketAddress(address, 5000), 1500); it.soTimeout = 1500; val banner = ByteArray(3); java.io.DataInputStream(it.getInputStream()).readFully(banner); if (String(banner, Charsets.US_ASCII) == "220") "FTP service found at $ip:5000; device identity not verified" else "Port reachable, FTP banner not confirmed" } }.getOrElse { "FTP not confirmed at $ip:5000" }
             ticker.post { if (token == generation && !destroyed) { diagnostics = result; checking = false } }
         }.start()
     }
 
     fun startHotspot() {
         if (ui.state == HotspotState.STARTING || ui.state == HotspotState.ACTIVE) return
+        ticker.removeCallbacks(retry)
         val token = ++generation
         ui = HotspotUi(HotspotState.STARTING, message = "Starting local-only hotspot")
         try {
@@ -128,13 +137,11 @@ class HotspotService : Service() {
                 }
                 override fun onStopped() {
                     if (token != generation) return
-                    stopHotspot()
-                    stopSelf()
+                    recover("Hotspot stopped by Android; attempting one recovery")
                 }
                 override fun onFailed(reason: Int) {
                     if (token != generation) return
-                    reservation = null
-                    ui = HotspotUi(HotspotState.ERROR, message = "Hotspot unavailable (Android error $reason)")
+                    recover("Hotspot unavailable (Android error $reason)")
                 }
             }, Handler(Looper.getMainLooper()))
         } catch (e: SecurityException) {
@@ -145,6 +152,7 @@ class HotspotService : Service() {
     }
     fun stopHotspot() {
         generation++
+        ticker.removeCallbacks(retry)
         stopDns()
         detectedIp = ""
         hotspotIp = ""
@@ -164,6 +172,7 @@ class HotspotService : Service() {
         val open = PendingIntent.getActivity(this, 2, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         startForeground(1, Notification.Builder(this, "hotspot").setSmallIcon(android.R.drawable.stat_sys_upload).setContentTitle("SwitchNest offline hotspot").setContentText("Local-only hotspot session; open app for status").setContentIntent(open).setOngoing(true).addAction(Notification.Action.Builder(null, "Stop", stop).build()).build())
         instance = this
+        retries = 0
         startHotspot()
         return START_NOT_STICKY
     }
