@@ -8,6 +8,12 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.NetworkInterface
+import java.net.Inet4Address
+import java.net.DatagramSocket
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -31,6 +37,34 @@ class MainActivity : ComponentActivity() {
     private var ui by mutableStateOf(HotspotUi())
     private var reservation: WifiManager.LocalOnlyHotspotReservation? = null
     private var generation = 0
+    private var diagnostics by mutableStateOf("Not checked")
+    private var checking by mutableStateOf(false)
+    private fun checkNetwork() {
+        if (checking || ui.state != HotspotState.ACTIVE) return
+        checking = true
+        val token = generation
+        Thread {
+            val result = runCatching {
+                val addresses = NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }.flatMap { it.inetAddresses.toList() }.filterIsInstance<Inet4Address>().filter { it.isSiteLocalAddress }.map { it.hostAddress.orEmpty() }
+                val port = runCatching { DatagramSocket(null).use { it.bind(InetSocketAddress(InetAddress.getLoopbackAddress(), 53)) } }.isSuccess
+                "Local IPv4 candidates: ${addresses.joinToString().ifEmpty { "none" }}\nUDP 53 loopback bind: ${if (port) "available" else "unavailable"}. Hotspot DNS routing not verified."
+            }.getOrElse { "Diagnostics unavailable: ${it.javaClass.simpleName}" }
+            runOnUiThread { if (token == generation && !isDestroyed) { diagnostics = result; checking = false } }
+        }.start()
+    }
+    private fun checkFtp(ip: String) {
+        if (checking || ui.state != HotspotState.ACTIVE) return
+        val parts = ip.split('.')
+        if (parts.size != 4 || parts.any { it.isEmpty() || it.any { ch -> ch !in '0'..'9' } || (it.toIntOrNull() ?: -1) !in 0..255 }) { diagnostics = "Enter a valid IPv4 address"; return }
+        val address = InetAddress.getByAddress(parts.map { it.toInt().toByte() }.toByteArray())
+        if (!address.isSiteLocalAddress) { diagnostics = "Only private IPv4 addresses are supported"; return }
+        checking = true
+        val token = generation
+        Thread {
+            val result = runCatching { Socket().use { it.connect(InetSocketAddress(address, 5000), 1500); it.soTimeout = 1500; val banner = it.getInputStream().bufferedReader().readLine().orEmpty(); if (banner.startsWith("220")) "FTP service found at $ip:5000; device identity not verified" else "Port reachable, FTP banner not confirmed" } }.getOrElse { "FTP not confirmed at $ip:5000" }
+            runOnUiThread { if (token == generation && !isDestroyed) { diagnostics = result; checking = false } }
+        }.start()
+    }
     private val permission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
         val required = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
         val granted = grants[required] == true
@@ -81,6 +115,8 @@ class MainActivity : ComponentActivity() {
     }
     private fun stopHotspot() {
         generation++
+        checking = false
+        diagnostics = "Not checked"
         reservation?.close()
         reservation = null
         ui = HotspotUi()
@@ -91,11 +127,12 @@ class MainActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF65E5AE), background = Color(0xFF10151E), surface = Color(0xFF1A2430))) { Dashboard(ui, ::requestHotspot, ::stopHotspot) } }
+        setContent { MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF65E5AE), background = Color(0xFF10151E), surface = Color(0xFF1A2430))) { Dashboard(ui, ::requestHotspot, ::stopHotspot, diagnostics, checking, ::checkNetwork, ::checkFtp) } }
     }
 }
 @Composable
-fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit) {
+fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnostics: String, checking: Boolean, checkNetwork: () -> Unit, checkFtp: (String) -> Unit) {
+    var ip by remember { mutableStateOf("") }
     Scaffold { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("SwitchNest", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
@@ -111,7 +148,13 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit) {
                     }
                     Button(onClick = start, enabled = hotspot.state == HotspotState.OFF || hotspot.state == HotspotState.ERROR) { Text("Start hotspot") }
                     OutlinedButton(onClick = stop, enabled = hotspot.state == HotspotState.ACTIVE || hotspot.state == HotspotState.STARTING) { Text("Stop hotspot") }
-                    Text("Keep SwitchNest open. Find My Switch IP is planned.")
+                    Text("Keep SwitchNest open.")
+                    if (hotspot.state == HotspotState.ACTIVE) {
+                        OutlinedButton(onClick = checkNetwork, enabled = !checking) { Text("DNS / network diagnostics") }
+                        OutlinedTextField(value = ip, onValueChange = { ip = it }, label = { Text("Switch 2 IPv4 address") }, singleLine = true)
+                        OutlinedButton(onClick = { checkFtp(ip) }, enabled = !checking) { Text("Check Switch FTP") }
+                        Text(diagnostics)
+                    }
                     Text("Start the FTP server on your Switch 2 before connecting.")
                 }
             }
