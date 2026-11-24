@@ -36,7 +36,30 @@ data class HotspotUi(val state: HotspotState = HotspotState.OFF, val ssid: Strin
 class MainActivity : ComponentActivity() {
     private var ui by mutableStateOf(HotspotUi())
     private var reservation: WifiManager.LocalOnlyHotspotReservation? = null
-    private var generation = 0
+    @Volatile private var generation = 0
+    private var detectedIp by mutableStateOf("")
+    private var hotspotIp by mutableStateOf("")
+    private fun discoverSwitch() {
+        if (checking || ui.state != HotspotState.ACTIVE) return
+        checking = true
+        val token = generation
+        diagnostics = "Searching hotspot for FTP servers..."
+        Thread {
+            val result = runCatching { HotspotDiscovery.find { token == generation } }
+            runOnUiThread {
+                if (token == generation && !isDestroyed) {
+                    val found = result.getOrDefault(emptyList())
+                    detectedIp = found.singleOrNull().orEmpty()
+                    diagnostics = result.fold({ if (it.isEmpty()) "No FTP server found" else "FTP candidates: ${it.joinToString()} (identity unverified)" }, { it.message ?: "Discovery failed" })
+                    checking = false
+                }
+            }
+        }.start()
+    }
+    private fun detectHotspotIp() {
+        hotspotIp = runCatching { HotspotDiscovery.candidates().singleOrNull()?.address?.hostAddress.orEmpty() }.getOrDefault("")
+        if (hotspotIp.isEmpty()) diagnostics = "Unique hotspot IPv4 not identified; automatic discovery unavailable"
+    }
     private var diagnostics by mutableStateOf("Not checked")
     private var checking by mutableStateOf(false)
     private var dns: DnsService? = null
@@ -150,6 +173,8 @@ class MainActivity : ComponentActivity() {
     private fun stopHotspot() {
         generation++
         stopDns()
+        detectedIp = ""
+        hotspotIp = ""
         checking = false
         diagnostics = "Not checked"
         reservation?.close()
@@ -162,13 +187,16 @@ class MainActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF65E5AE), background = Color(0xFF10151E), surface = Color(0xFF1A2430))) { Dashboard(ui, ::requestHotspot, ::stopHotspot, diagnostics, checking, ::checkNetwork, ::checkFtp, dnsStatus, ::startDns, ::stopDns) } }
+        setContent { MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF65E5AE), background = Color(0xFF10151E), surface = Color(0xFF1A2430))) { Dashboard(ui, ::requestHotspot, ::stopHotspot, diagnostics, checking, ::checkNetwork, ::checkFtp, dnsStatus, ::startDns, ::stopDns, detectedIp, hotspotIp, ::discoverSwitch, ::detectHotspotIp) } }
     }
 }
 @Composable
-fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnostics: String, checking: Boolean, checkNetwork: () -> Unit, checkFtp: (String) -> Unit, dnsStatus: String, startDns: (String) -> Unit, stopDns: () -> Unit) {
+fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnostics: String, checking: Boolean, checkNetwork: () -> Unit, checkFtp: (String) -> Unit, dnsStatus: String, startDns: (String) -> Unit, stopDns: () -> Unit, detectedIp: String, hotspotIp: String, discover: () -> Unit, detectHotspot: () -> Unit) {
     var ip by remember { mutableStateOf("") }
     var dnsIp by remember { mutableStateOf("") }
+    LaunchedEffect(detectedIp) { if (detectedIp.isNotEmpty()) ip = detectedIp }
+    LaunchedEffect(hotspotIp) { if (hotspotIp.isNotEmpty()) dnsIp = hotspotIp }
+    LaunchedEffect(hotspot.state) { if (hotspot.state == HotspotState.ACTIVE) detectHotspot() else { ip = ""; dnsIp = "" } }
     Scaffold { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("SwitchNest", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
@@ -187,9 +215,12 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
                     Text("Keep SwitchNest open.")
                     if (hotspot.state == HotspotState.ACTIVE) {
                         OutlinedButton(onClick = checkNetwork, enabled = !checking) { Text("DNS / network diagnostics") }
+                        OutlinedButton(onClick = discover, enabled = !checking) { Text("Find My Switch IP") }
+                        Text("Start the FTP server on your Switch 2 first.")
                         OutlinedTextField(value = ip, onValueChange = { ip = it }, label = { Text("Switch 2 IPv4 address") }, singleLine = true)
                         OutlinedButton(onClick = { checkFtp(ip) }, enabled = !checking) { Text("Check Switch FTP") }
                         Text(diagnostics)
+                        OutlinedButton(onClick = detectHotspot) { Text("Detect hotspot IPv4") }
                         OutlinedTextField(value = dnsIp, onValueChange = { dnsIp = it }, label = { Text("Phone hotspot IPv4") }, singleLine = true)
                         OutlinedButton(onClick = { startDns(dnsIp) }) { Text("Start local DNS") }
                         OutlinedButton(onClick = stopDns) { Text("Stop local DNS") }
