@@ -13,7 +13,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 object Foundation {
-    val modules = listOf("FTP Manager", "Homebrew Manager", "Offline Hotspot", "Payload Loader", "NS2JB", "USB Bridge")
+    val modules = listOf("Offline Hotspot", "FTP Manager", "Homebrew Manager")
     const val connectionStatus = "Not connected"
 }
 class MainActivity : ComponentActivity() {
