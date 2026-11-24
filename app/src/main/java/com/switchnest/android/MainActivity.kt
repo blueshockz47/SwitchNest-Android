@@ -31,14 +31,16 @@ class MainActivity : ComponentActivity() {
     private var ui by mutableStateOf(HotspotUi())
     private var reservation: WifiManager.LocalOnlyHotspotReservation? = null
     private var generation = 0
-    private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+    private val permission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+        val required = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
+        val granted = grants[required] == true
         if (granted && !isDestroyed) startHotspot()
         else if (!isDestroyed) ui = HotspotUi(HotspotState.ERROR, message = "Wi-Fi permission denied")
     }
     private fun requestHotspot() {
         val required = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
         if (checkSelfPermission(required) == PackageManager.PERMISSION_GRANTED) startHotspot()
-        else permission.launch(required)
+        else permission.launch(if (Build.VERSION.SDK_INT >= 33) arrayOf(required) else arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, required))
     }
     private fun startHotspot() {
         if (ui.state == HotspotState.STARTING || ui.state == HotspotState.ACTIVE) return
