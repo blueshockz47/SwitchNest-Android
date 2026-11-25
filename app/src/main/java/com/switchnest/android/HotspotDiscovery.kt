@@ -4,10 +4,14 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 object HotspotDiscovery {
-    fun candidates(): List<InterfaceAddress> = NetworkInterface.getNetworkInterfaces().toList()
-        .filter { it.isUp && !it.isLoopback && listOf("ap", "swlan", "softap").any { prefix -> it.name.startsWith(prefix) } }
-        .flatMap { it.interfaceAddresses }
-        .filter { it.address is Inet4Address && it.address.isSiteLocalAddress && it.networkPrefixLength.toInt() in 24..30 }
+    fun interfaces(): List<Pair<String, InterfaceAddress>> = NetworkInterface.getNetworkInterfaces().toList()
+        .filter { it.isUp && !it.isLoopback }
+        .flatMap { iface -> iface.interfaceAddresses.map { iface.name to it } }
+        .filter { (_, entry) -> entry.address is Inet4Address && entry.address.isSiteLocalAddress && entry.networkPrefixLength.toInt() in 24..30 }
+    fun key(entry: Pair<String, InterfaceAddress>) = "${entry.first}:${entry.second.address.hostAddress}/${entry.second.networkPrefixLength}"
+    fun candidates(before: Set<String>): List<InterfaceAddress> = interfaces()
+        .filter { key(it) !in before && !it.first.startsWith("rmnet") && !it.first.startsWith("tun") && !it.first.startsWith("eth") }
+        .map { it.second }
     fun hosts(ip: ByteArray, prefix: Int): List<ByteArray> {
         require(ip.size == 4 && prefix in 24..30)
         val last = ip[3].toInt() and 255
@@ -15,8 +19,7 @@ object HotspotDiscovery {
         val base = last and (256 - size)
         return (base + 1 until base + size - 1).filter { it != last }.map { n -> ip.clone().apply { this[3] = n.toByte() } }
     }
-    fun find(active: () -> Boolean): List<String> {
-        val iface = candidates().singleOrNull() ?: error("Unique hotspot interface not identified")
+    fun find(iface: InterfaceAddress, active: () -> Boolean): List<String> {
         val source = iface.address
         val pool = Executors.newFixedThreadPool(12)
         try {
