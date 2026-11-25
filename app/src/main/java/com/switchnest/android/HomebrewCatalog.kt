@@ -43,6 +43,12 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
     var confirmedAsset by remember { mutableStateOf<String?>(null) }
     var download by remember { mutableStateOf<DownloadProgress?>(null) }
     var staged by remember { mutableStateOf<StagedHomebrew?>(null) }
+    val receiptStore = remember { InstalledHomebrew(context) }
+    var receipts by remember { mutableStateOf(runCatching { receiptStore.records() }.getOrDefault(emptyList())) }
+    var stagedIdentity by remember { mutableStateOf<Triple<String,String,String>?>(null) }
+    var showInstalled by remember { mutableStateOf(false) }
+    var receiptBusy by remember { mutableStateOf(false) }
+    var receiptStatus by remember { mutableStateOf("") }
     var install by remember { mutableStateOf<InstallProgress?>(null) }
     var confirmInstall by remember { mutableStateOf(false) }
     var installedCount by remember { mutableIntStateOf(0) }
@@ -78,6 +84,7 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
     }
     fun startDownload(entry: HomebrewEntry, asset: ReleaseAsset) {
         if (download != null || staged != null) return
+        val identity = Triple(entry.repository, release?.tag ?: return, asset.name)
         val task = DownloadProgress(asset.size)
         download = task
         transferred = 0
@@ -89,13 +96,14 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
             val result = withContext(Dispatchers.IO) {
                 runCatching { HomebrewDownload.download(java.io.File(context.filesDir, "homebrew-staging"), entry.repository, asset, task) }
             }
-            result.onSuccess { staged = it; downloadMessage = "Staged " + it.files + " files" }.onFailure { downloadMessage = it.message ?: "Download failed" }
+            result.onSuccess { staged = it; stagedIdentity = identity; downloadMessage = "Staged " + it.files + " files" }.onFailure { downloadMessage = it.message ?: "Download failed" }
             download = null
         }
     }
     fun startInstall() {
         val item = staged ?: return
         if (!active || install != null || download != null) return
+        val identity = stagedIdentity ?: return
         val task = InstallProgress()
         val token = connectionToken
         install = task
@@ -104,8 +112,12 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
         confirmInstall = false
         scope.launch {
             val result = withContext(Dispatchers.IO) { runCatching {
-                HomebrewInstall.install(item.directory, sourceIp, targetIp, port, task) { currentConnection == token }
+                val files = HomebrewInstall.plan(item.directory).map { InstalledFile(it.second,it.first.length()) }
+                val count = HomebrewInstall.install(item.directory, sourceIp, targetIp, port, task) { currentConnection == token }
+                receiptStore.add(InstallReceipt(identity.first,identity.second,identity.third,"$targetIp:$port",System.currentTimeMillis(),files))
+                count
             } }
+            receipts = runCatching { receiptStore.records() }.getOrDefault(receipts)
             installedCount = task.completed.get()
             downloadMessage = result.fold({ "Installed $it files. Size verified; launch compatibility not verified." }, { "Installation stopped after ${task.completed.get()} files: " + (it.message ?: "FTP error") + ". Completed files remain on Switch." })
             install = null
@@ -164,6 +176,38 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
     var message by remember { mutableStateOf("") }
     val entries = (HomebrewCatalog.starter + custom).distinctBy { it.repository.lowercase(java.util.Locale.ROOT) }
     val visible = HomebrewCatalog.filter(entries, query, category)
+    if (showInstalled) AlertDialog(onDismissRequest = { if (!receiptBusy) showInstalled = false }, title = { Text("Installation history") }, text = {
+        Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
+            Text("Records are local to this phone; they do not identify the console.")
+            if (receiptBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (receiptStatus.isNotBlank()) Text(receiptStatus)
+            if (receipts.isEmpty()) Text("No recorded installations")
+            receipts.asReversed().forEach { record ->
+                HorizontalDivider()
+                Text(record.repo + " • " + record.tag)
+                Text(record.asset + " • " + record.files.size + " files")
+                Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(record.time)) + " • " + record.target)
+                TextButton(enabled = !receiptBusy && active && record.target == "$targetIp:$port", onClick = {
+                    receiptBusy = true
+                    val token = connectionToken
+                    scope.launch {
+                        receiptStatus = withContext(Dispatchers.IO) { runCatching { receiptStore.verify(record,sourceIp,targetIp,port) { currentConnection == token } }.getOrElse { it.message ?: "Verification failed" } }
+                        receiptBusy = false
+                    }
+                }) { Text("Verify files") }
+                TextButton(enabled = !receiptBusy, onClick = {
+                    receiptBusy = true
+                    scope.launch {
+                        receiptStatus = withContext(Dispatchers.IO) { runCatching {
+                            val latest = GithubReleases.latest(record.repo,true)
+                            if (latest.tag == record.tag) "Matches latest stable: " + latest.tag else "Latest stable differs: " + latest.tag + " (not necessarily newer)"
+                        }.getOrElse { it.message ?: "Release check failed" } }
+                        receiptBusy = false
+                    }
+                }) { Text("Check latest stable") }
+            }
+        }
+    }, confirmButton = { TextButton(enabled = !receiptBusy,onClick = { showInstalled = false }) { Text("Close") } })
     if (confirmInstall) AlertDialog(onDismissRequest = { confirmInstall = false }, title = { Text("Install to Switch 2?") }, text = { Text("Destination: $targetIp:$port /switch/\nPackage folders will be preserved under /switch/. Existing files will not be overwritten. A failed installation may leave completed files and folders.") }, confirmButton = { TextButton(onClick = { startInstall() }, enabled = active && install == null) { Text("Install") } }, dismissButton = { TextButton(onClick = { confirmInstall = false }) { Text("Cancel") } })
     releaseEntry?.let { entry ->
         if (selectedAsset != null) {
@@ -183,7 +227,7 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
                 }
                 if (downloadMessage.isNotEmpty()) Text(downloadMessage)
                 staged?.let { item ->
-                    Text("Staged package: " + item.files + " files")
+                    Text("Staged package: " + (stagedIdentity?.let { it.first + " " + it.second + " • " + it.third } ?: "Unknown") + " • " + item.files + " files")
                     if (install != null) {
                         Text("Installing: $installedCount / ${item.files} files")
                         Text(installPath)
@@ -195,7 +239,7 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
                     Text(item.sha256)
                     TextButton(onClick = {
                         val removed = item.directory.parentFile?.deleteRecursively() == true
-                        if (removed) { staged = null; downloadMessage = "Staging cleared" } else downloadMessage = "Unable to clear staging"
+                        if (removed) { staged = null; stagedIdentity = null; downloadMessage = "Staging cleared" } else downloadMessage = "Unable to clear staging"
                     }, enabled = install == null) { Text("Clear staged files") }
                 }
                 if (releaseError.isNotEmpty()) Text(releaseError + if (release != null) " • Showing cached metadata" else "")
@@ -237,6 +281,7 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Homebrew Manager", style = MaterialTheme.typography.titleMedium)
             Text("Repository catalog • compatibility and release assets not yet verified")
+            OutlinedButton(onClick = { receiptStatus = ""; showInstalled = true }, enabled = !loading && download == null && install == null) { Text("Installation history (" + receipts.size + ")") }
             OutlinedTextField(value = query, onValueChange = { query = it }, label = { Text("Search homebrew") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Row { listOf("All", "Emulators", "Utilities", "Custom").forEach { item ->
                 TextButton(onClick = { category = item }, modifier = Modifier.weight(1f)) { Text(if (category == item) "✓ $item" else item) }
@@ -247,6 +292,7 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
                 HorizontalDivider()
                 Text(entry.name, style = MaterialTheme.typography.titleSmall)
                 Text(entry.repository + " • " + entry.category)
+                receipts.lastOrNull { it.repo.equals(entry.repository,true) }?.let { Text("Recorded installation: " + it.tag + " • verify on console") }
                 Row {
                     TextButton(onClick = {
                         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/" + entry.repository))) }.onFailure { message = "No browser available" }
