@@ -51,6 +51,7 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
     var receiptStatus by remember { mutableStateOf("") }
     var install by remember { mutableStateOf<InstallProgress?>(null) }
     var confirmInstall by remember { mutableStateOf(false) }
+    var confirmUpdate by remember { mutableStateOf(false) }
     var installedCount by remember { mutableIntStateOf(0) }
     var installPath by remember { mutableStateOf("") }
     var installBytes by remember { mutableLongStateOf(0) }
@@ -100,10 +101,11 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
             download = null
         }
     }
-    fun startInstall() {
+    fun startInstall(update: Boolean = false) {
         val item = staged ?: return
         if (!active || install != null || download != null) return
         val identity = stagedIdentity ?: return
+        val previous = receipts.lastOrNull { it.repo.equals(identity.first,true) && it.target == "$targetIp:$port" }
         val task = InstallProgress()
         val token = connectionToken
         install = task
@@ -113,13 +115,17 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
         scope.launch {
             val result = withContext(Dispatchers.IO) { runCatching {
                 val files = HomebrewInstall.plan(item.directory).map { InstalledFile(it.second,it.first.length(),HomebrewBackup.hash(it.first)) }
-                val count = HomebrewInstall.install(item.directory, sourceIp, targetIp, port, task) { currentConnection == token }
-                receiptStore.add(InstallReceipt(identity.first,identity.second,identity.third,"$targetIp:$port",System.currentTimeMillis(),files))
-                count
+                val next = InstallReceipt(identity.first,identity.second,identity.third,"$targetIp:$port",System.currentTimeMillis(),files)
+                if (update) HomebrewUpdate.update(java.io.File(context.filesDir,"homebrew-backups"),item.directory,requireNotNull(previous),next,sourceIp,targetIp,port,task,{ currentConnection == token }) { receiptStore.add(next) }
+                else {
+                    val count = HomebrewInstall.install(item.directory, sourceIp, targetIp, port, task) { currentConnection == token }
+                    receiptStore.add(next)
+                    "Installed $count files. Size verified; launch compatibility not verified."
+                }
             } }
             receipts = runCatching { receiptStore.records() }.getOrDefault(receipts)
             installedCount = task.completed.get()
-            downloadMessage = result.fold({ "Installed $it files. Size verified; launch compatibility not verified." }, { "Installation stopped after ${task.completed.get()} files: " + (it.message ?: "FTP error") + ". Completed files remain on Switch." })
+            downloadMessage = result.fold({ it }, { "Installation stopped after ${task.completed.get()} files: " + (it.message ?: "FTP error") + ". Completed files remain on Switch." })
             install = null
         }
     }
@@ -219,6 +225,7 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
             }
         }
     }, confirmButton = { TextButton(enabled = !receiptBusy,onClick = { showInstalled = false }) { Text("Close") } })
+    if (confirmUpdate) AlertDialog(onDismissRequest = { confirmUpdate = false }, title = { Text("Update recorded NRO?") }, text = { Text("Close the homebrew on the console first. Only a matching single NRO can be replaced. Original files and a verified backup are retained. Confirm this is the correct console.") }, confirmButton = { TextButton(onClick = { confirmUpdate = false; startInstall(true) }, enabled = active && install == null) { Text("Update") } }, dismissButton = { TextButton(onClick = { confirmUpdate = false }) { Text("Cancel") } })
     if (confirmInstall) AlertDialog(onDismissRequest = { confirmInstall = false }, title = { Text("Install to Switch 2?") }, text = { Text("Destination: $targetIp:$port /switch/\nPackage folders will be preserved under /switch/. Existing files will not be overwritten. A failed installation may leave completed files and folders.") }, confirmButton = { TextButton(onClick = { startInstall() }, enabled = active && install == null) { Text("Install") } }, dismissButton = { TextButton(onClick = { confirmInstall = false }) { Text("Cancel") } })
     releaseEntry?.let { entry ->
         if (selectedAsset != null) {
@@ -246,6 +253,7 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
                         Text(BrowserPresentation.size(installBytes) + " / " + BrowserPresentation.size(installTotal))
                         TextButton(onClick = { install?.cancel() }) { Text("Cancel installation") }
                     } else TextButton(onClick = { confirmInstall = true }, enabled = active && sourceIp.isNotBlank() && targetIp.isNotBlank() && port in 1..65535) { Text("Install to Switch 2") }
+                    if (install == null && active && item.files == 1 && receipts.any { it.repo.equals(stagedIdentity?.first,true) && it.target == "$targetIp:$port" && it.files.size == 1 && HomebrewBackup.eligible(it.files) }) TextButton(onClick = { confirmUpdate = true }) { Text("Update recorded NRO") }
                     Text(if (item.verified) "SHA-256 matches GitHub metadata" else "SHA-256 calculated; no published digest")
                     Text(item.sha256)
                     TextButton(onClick = {
