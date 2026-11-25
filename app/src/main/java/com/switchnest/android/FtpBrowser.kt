@@ -19,6 +19,31 @@ import kotlinx.coroutines.launch
 data class BrowserEntry(val name: String, val directory: Boolean, val size: Long, val id: String = "")
 
 object FtpBrowser {
+    fun validName(name: String) = name.isNotBlank() && name !in listOf(".", "..") && name.none { it == '/' || it == '\\' || it.isISOControl() }
+    fun mutate(source: InetAddress, target: InetAddress, port: Int, path: String, operation: String, entry: BrowserEntry?, name: String) = session(source, target, port) { client ->
+        require(path.startsWith("/") && path.split('/').filter { it.isNotEmpty() }.all(::validName))
+        val files = client.listFiles(path)
+        check(client.replyCode in 200..299) { "Cannot verify directory" }
+        fun child(n: String): String { require(validName(n)); return path.trimEnd('/') + "/" + n }
+        fun absent() { require(validName(name)); check(files.none { it.name.equals(name, true) }) { "Destination exists" } }
+        val existing = entry?.let { e -> files.singleOrNull { it.name == e.name && it.isDirectory == e.directory && (it.isDirectory || it.isFile) } }
+        val ok = when (operation) {
+            "Create folder" -> { absent(); client.makeDirectory(child(name)) }
+            "Rename" -> { check(existing != null) { "Entry changed or unavailable" }; absent(); client.rename(child(existing.name), child(name)) }
+            "Delete" -> {
+                check(existing != null) { "Entry changed or unavailable" }
+                val full = child(existing.name)
+                if (existing.isDirectory) {
+                    val children = client.listFiles(full)
+                    check(client.replyCode in 200..299 && children.none { it.name !in listOf(".", "..") }) { "Folder must be empty" }
+                    client.removeDirectory(full)
+                } else client.deleteFile(full)
+            }
+            else -> error("Unknown operation")
+        }
+        check(ok) { "FTP operation rejected: ${client.replyCode}" }
+    }
+
     private fun <T> session(source: InetAddress, target: InetAddress, port: Int, action: (FTPClient) -> T): T {
         require(source.isSiteLocalAddress && target.isSiteLocalAddress && port in 1..65535)
         val client = FTPClient()
@@ -112,6 +137,7 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
         return source to target
     }
     var pending by remember { mutableStateOf<Pair<BrowserEntry, Boolean>?>(null) }
+    var loadedPath by remember { mutableStateOf<String?>(null) }
     fun load(path: String) {
         if (!active || busy) return
         busy = true
@@ -129,7 +155,7 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
                 require(HotspotDiscovery.hosts(source.address, iface.networkPrefixLength.toInt()).any { it.contentEquals(target.address) }) { "Target outside hotspot subnet" }
                 FtpBrowser.list(source, target, port, path)
             } }
-            result.onSuccess { remotePath = path; remote = it }
+            result.onSuccess { remotePath = path; remote = it; loadedPath = path }.onFailure { loadedPath = null }
             status = result.fold({ "${it.size} entries" }, { it.message ?: "FTP connection failed" })
             busy = false
         }
@@ -173,6 +199,35 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             } else status = result.exceptionOrNull()?.message ?: "Transfer failed"
         }
     }
+    var operation by remember { mutableStateOf("") }
+    var selected by remember { mutableStateOf<BrowserEntry?>(null) }
+    var newName by remember { mutableStateOf("") }
+    fun manage() {
+        if (!active || busy || loadedPath != remotePath) return
+        val op = operation
+        val entry = selected
+        val name = newName
+        val path = remotePath
+        operation = ""
+        busy = true
+        status = "Working..."
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching {
+                val (source, target) = endpoints()
+                FtpBrowser.mutate(source, target, port, path, op, entry, name)
+            } }
+            busy = false
+            if (result.isSuccess) load(path) else status = result.exceptionOrNull()?.message ?: "Operation failed"
+        }
+    }
+    if (operation.isNotEmpty()) {
+        AlertDialog(onDismissRequest = { operation = "" }, title = { Text(operation) }, text = {
+            Column {
+                if (operation == "Delete") Text("Permanently delete " + selected?.name.orEmpty() + "? Only empty folders can be deleted.")
+                else OutlinedTextField(value = newName, onValueChange = { newName = it }, label = { Text("Name") }, singleLine = true)
+            }
+        }, confirmButton = { TextButton(onClick = { manage() }, enabled = !busy && (operation == "Delete" || FtpBrowser.validName(newName))) { Text("Confirm") } }, dismissButton = { TextButton(onClick = { operation = "" }) { Text("Cancel") } })
+    }
     pending?.let { (entry, upload) ->
         AlertDialog(onDismissRequest = { pending = null }, title = { Text(if (upload) "Upload file?" else "Download file?") }, text = { Text(entry.name + "\nExisting files will not be intentionally overwritten.") }, confirmButton = { TextButton(onClick = { pending = null; transfer(entry, upload) }) { Text("Transfer") } }, dismissButton = { TextButton(onClick = { pending = null }) { Text("Cancel") } })
     }
@@ -196,8 +251,13 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
                 TextButton(onClick = { load(remotePath.trimEnd('/').substringBeforeLast('/', "") + "/") }, enabled = !busy && remotePath != "/") { Text("Up") }
             }
             Text(status)
+            OutlinedButton(onClick = { selected = null; newName = ""; operation = "Create folder" }, enabled = active && !busy && loadedPath == remotePath) { Text("New folder") }
             remote.take(200).forEach { entry ->
-                TextButton(onClick = { if (entry.directory) load(remotePath.trimEnd('/') + "/" + entry.name + "/") else pending = entry to false }, enabled = !busy && (entry.directory || tree != null)) { Text((if (entry.directory) "Folder: " else "File: ") + entry.name) }
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                TextButton(modifier = Modifier.weight(1f), onClick = { if (entry.directory) load(remotePath.trimEnd('/') + "/" + entry.name + "/") else pending = entry to false }, enabled = !busy && (entry.directory || tree != null)) { Text((if (entry.directory) "Folder: " else "File: ") + entry.name) }
+                TextButton(onClick = { selected = entry; newName = entry.name; operation = "Rename" }, enabled = active && !busy && loadedPath == remotePath) { Text("Rename") }
+                TextButton(onClick = { selected = entry; operation = "Delete" }, enabled = active && !busy && loadedPath == remotePath) { Text("Delete") }
+                }
             }
             if (remote.size > 200) Text("Showing first 200 entries")
         }
