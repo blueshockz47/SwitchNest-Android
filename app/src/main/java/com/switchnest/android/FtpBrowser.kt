@@ -68,6 +68,14 @@ object BrowserPresentation {
 object FtpBrowser {
     @Synchronized fun <T> exclusive(action: () -> T): T = action()
     fun validPath(path: String) = path == "/" || (path.startsWith("/") && path.substring(1).split('/').all(::validName))
+    fun childPath(path: String, name: String): String {
+        require(validPath(path) && validName(name)) { "Invalid folder path or name" }
+        return path.trimEnd('/') + "/" + name
+    }
+    fun parentPath(path: String): String {
+        require(validPath(path)) { "Invalid folder path" }
+        return path.substringBeforeLast('/', "").ifEmpty { "/" }
+    }
     fun validName(name: String) = name.isNotBlank() && name !in listOf(".", "..") && name.none { it == '/' || it == '\\' || it.isISOControl() }
     fun mutate(source: InetAddress, target: InetAddress, port: Int, path: String, operation: String, entry: BrowserEntry?, name: String) = session(source, target, port) { client ->
         require(path.startsWith("/") && path.split('/').filter { it.isNotEmpty() }.all(::validName))
@@ -94,7 +102,7 @@ object FtpBrowser {
     }
 
     @Synchronized private fun <T> session(source: InetAddress, target: InetAddress, port: Int, action: (FTPClient) -> T): T {
-        require(source.isSiteLocalAddress && target.isSiteLocalAddress && port in 1..65535)
+        require(source.isSiteLocalAddress && target.isSiteLocalAddress && port in 1..65535) { "FTP requires private IPv4 endpoints and a valid port" }
         val client = FTPClient()
         client.bufferSize = 65536
         client.setPassiveLocalIPAddress(source)
@@ -114,7 +122,7 @@ object FtpBrowser {
         } finally { if (client.isConnected) runCatching { client.disconnect() } }
     }
     fun list(source: InetAddress, target: InetAddress, port: Int, path: String): List<BrowserEntry> = session(source, target, port) { client ->
-            require(validPath(path))
+            require(validPath(path)) { "Invalid remote directory path" }
             val files = client.listFiles(path)
             check(client.replyCode in 200..299) { "Directory listing failed: ${client.replyCode}" }
             files.filter { validName(it.name) && (it.isDirectory || it.isFile) }
@@ -352,7 +360,12 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             Text(localStatus)
             LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
             items(localVisible) { entry ->
-                TextButton(modifier=Modifier.fillMaxWidth(),onClick = { if (entry.directory) localPath = localPath + entry.id else if (multi) enqueue(entry, true) else pending = entry to true }, enabled = !busy && (if (entry.directory) queue.isEmpty() && results.isEmpty() else active && loadedPath == remotePath && (multi || queue.isEmpty()))) { Text(BrowserPresentation.label(entry, QueueItem(entry, true) in queue),maxLines=2,overflow=TextOverflow.Ellipsis) }
+                Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+                    Checkbox(checked=QueueItem(entry,true) in queue,onCheckedChange={enqueue(entry,true)},enabled=!entry.directory && !busy && active && loadedPath==remotePath)
+                    TextButton(modifier=Modifier.weight(1f),onClick={if(entry.directory) localPath=localPath+entry.id else if(multi || queue.isNotEmpty()) enqueue(entry,true) else pending=entry to true},enabled=!busy && (if(entry.directory) queue.isEmpty() && results.isEmpty() else active && loadedPath==remotePath)) {
+                        Text(BrowserPresentation.label(entry,false),modifier=Modifier.fillMaxWidth(),maxLines=2,overflow=TextOverflow.Ellipsis)
+                    }
+                }
             }
             }
             Text("${localVisible.size} files and folders",style=MaterialTheme.typography.bodySmall)
@@ -366,14 +379,15 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             Text(remotePath)
             Row {
                 OutlinedButton(onClick = { load(remotePath) }, enabled = active && !busy && targetIp.isNotBlank() && sourceIp.isNotBlank()) { Text("Connect / Refresh") }
-                TextButton(onClick = { load(remotePath.trimEnd('/').substringBeforeLast('/', "") + "/") }, enabled = !busy && remotePath != "/" && queue.isEmpty() && results.isEmpty()) { Text("Up") }
+                TextButton(onClick = { load(FtpBrowser.parentPath(remotePath)) }, enabled = !busy && remotePath != "/" && queue.isEmpty() && results.isEmpty()) { Text("Up") }
             }
             Text(status)
             OutlinedButton(onClick = { selected = null; newName = ""; operation = "Create folder" }, enabled = active && !busy && loadedPath == remotePath && queue.isEmpty() && results.isEmpty()) { Text("New folder") }
             LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
             items(remoteVisible) { entry ->
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                TextButton(modifier = Modifier.weight(1f), onClick = { if (entry.directory) load(remotePath.trimEnd('/') + "/" + entry.name + "/") else if (multi) enqueue(entry, false) else pending = entry to false }, enabled = !busy && (if (entry.directory) queue.isEmpty() && results.isEmpty() else tree != null && loadedPath == remotePath && (multi || queue.isEmpty()))) { Text(BrowserPresentation.label(entry, QueueItem(entry, false) in queue),maxLines=2,overflow=TextOverflow.Ellipsis) }
+                Checkbox(checked=QueueItem(entry,false) in queue,onCheckedChange={enqueue(entry,false)},enabled=!entry.directory && !busy && tree!=null && loadedPath==remotePath)
+                TextButton(modifier = Modifier.weight(1f), onClick = { if (entry.directory) load(FtpBrowser.childPath(remotePath, entry.name)) else if (multi || queue.isNotEmpty()) enqueue(entry, false) else pending = entry to false }, enabled = !busy && (if (entry.directory) queue.isEmpty() && results.isEmpty() else tree != null && loadedPath == remotePath)) { Text(BrowserPresentation.label(entry, false),modifier=Modifier.fillMaxWidth(),maxLines=2,overflow=TextOverflow.Ellipsis) }
                 var menu by remember(entry) { mutableStateOf(false) }
                 Box {
                     TextButton(onClick = { menu = true }, enabled = active && !busy && loadedPath == remotePath && queue.isEmpty() && results.isEmpty()) { Text("⋮") }
