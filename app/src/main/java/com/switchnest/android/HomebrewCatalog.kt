@@ -195,6 +195,17 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
                         receiptBusy = false
                     }
                 }) { Text("Verify files") }
+                TextButton(enabled = !receiptBusy && active && record.target == "$targetIp:$port" && HomebrewBackup.eligible(record.files), onClick = {
+                    receiptBusy = true
+                    val token = connectionToken
+                    scope.launch {
+                        receiptStatus = withContext(Dispatchers.IO) { runCatching {
+                            val backup = HomebrewBackup.backup(java.io.File(context.filesDir,"homebrew-backups"),record,sourceIp,targetIp,port) { currentConnection == token }
+                            "Verified backup saved: " + backup.name + ". No remote files changed."
+                        }.getOrElse { it.message ?: "Backup failed" } }
+                        receiptBusy = false
+                    }
+                }) { Text("Create verified backup") }
                 TextButton(enabled = !receiptBusy, onClick = {
                     receiptBusy = true
                     scope.launch {
