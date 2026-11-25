@@ -7,7 +7,7 @@ import java.util.UUID
 
 object HomebrewUpdate {
     fun eligible(old: InstallReceipt, files: List<InstalledFile>): Boolean =
-        HomebrewBackup.eligible(old.files) && HomebrewBackup.eligible(files) &&
+        !old.removed && HomebrewBackup.eligible(old.files) && HomebrewBackup.eligible(files) &&
         old.files.map { it.path }.toSet() == files.map { it.path }.toSet() &&
         files.any { it.path.endsWith(".nro",true) } &&
         files.all { file -> file.path.endsWith(".nro",true) || old.files.any { it == file } }
