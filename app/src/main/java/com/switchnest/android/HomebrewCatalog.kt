@@ -217,7 +217,9 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
     var name by remember { mutableStateOf("") }
     var repo by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
-    var discovered by remember { mutableStateOf(CommunityDiscovery.Result(emptyList(),emptyList(),emptyList())) }
+    var snapshot by remember { mutableStateOf(CommunityCache.Snapshot(CommunityDiscovery.Result(emptyList(),emptyList(),emptyList()),0)) }
+    val discovered = snapshot.result
+    LaunchedEffect(Unit) { snapshot = withContext(Dispatchers.IO) { CommunityCache.read(context) } }
     var discovering by remember { mutableStateOf(false) }
     var showSources by remember { mutableStateOf(false) }
     val entries = (HomebrewCatalog.starter + custom + discovered.entries).distinctBy { it.repository.ifBlank { it.name }.lowercase(java.util.Locale.ROOT) }
@@ -410,14 +412,15 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
                 OutlinedButton(enabled=!discovering,onClick={
                     discovering=true
                     scope.launch {
-                        val result=withContext(Dispatchers.IO) { runCatching { CommunityDiscovery.discover() } }
-                        result.onSuccess { discovered=it }.onFailure { message="Discovery failed" }
+                        val result=withContext(Dispatchers.IO) { runCatching { CommunityCache.refresh(context) } }
+                        result.onSuccess { snapshot=it }.onFailure { message="Discovery failed" }
                         discovering=false
                     }
                 }) { Text(if(discovering) "Checking…" else "Refresh sources") }
                 TextButton(onClick={showSources=true}) { Text("Sources") }
             }
             if(discovering) LinearProgressIndicator(Modifier.fillMaxWidth())
+            Text(if(snapshot.checked==0L) "No cached community refresh yet" else "Last refresh attempt: "+java.text.DateFormat.getDateTimeInstance().format(java.util.Date(snapshot.checked)),style=MaterialTheme.typography.bodySmall)
             Text("${visible.size} projects • ${discovered.entries.size} community listings")
             discovered.warnings.forEach { Text(it,style=MaterialTheme.typography.bodySmall) }
             visible.forEach { entry ->
