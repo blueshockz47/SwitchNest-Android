@@ -54,6 +54,34 @@ class HotspotService : Service() {
         private set
     var checking by mutableStateOf(false)
         private set
+    private var http: LocalHttpTest? = null
+    var httpStatus by mutableStateOf("Local HTTP test stopped")
+        private set
+    private val refreshHttp = object : Runnable {
+        override fun run() {
+            val test = http ?: return
+            httpStatus = "Open http://$hotspotIp:8080/ on connected client. Successful requests: ${test.requests.get()}"
+            ticker.postDelayed(this, 1000)
+        }
+    }
+    fun stopHttp() {
+        ticker.removeCallbacks(refreshHttp)
+        http?.close()
+        http = null
+        httpStatus = "Local HTTP test stopped"
+    }
+    fun startHttp() {
+        if (ui.state != HotspotState.ACTIVE) return
+        stopHttp()
+        try {
+            val address = candidates().singleOrNull()?.address ?: error("Unique hotspot address unavailable")
+            hotspotIp = address.hostAddress.orEmpty()
+            val test = LocalHttpTest(address)
+            test.start()
+            http = test
+            refreshHttp.run()
+        } catch (e: Exception) { httpStatus = "HTTP test unavailable: ${e.message}" }
+    }
     private var dns: DnsService? = null
     var dnsStatus by mutableStateOf("DNS stopped")
         private set
@@ -86,7 +114,7 @@ class HotspotService : Service() {
             service.start()
             dns = service
             refreshDns.run()
-        } catch (e: Exception) { dnsStatus = "DNS unavailable: ${e.javaClass.simpleName}: ${e.message.orEmpty()}" }
+        } catch (e: Exception) { dnsStatus = if (e.message.orEmpty().contains("EACCES") || e is SecurityException) "Custom DNS blocked by Android permissions. Hotspot remains local-only; system DNS behavior unverified." else "DNS unavailable: ${e.javaClass.simpleName}: ${e.message.orEmpty()}" }
     }
     fun checkNetwork() {
         if (checking || ui.state != HotspotState.ACTIVE) return
@@ -156,6 +184,7 @@ class HotspotService : Service() {
     fun stopHotspot() {
         generation++
         ticker.removeCallbacks(retry)
+        stopHttp()
         stopDns()
         detectedIp = ""
         hotspotIp = ""
