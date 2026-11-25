@@ -266,11 +266,11 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
         if (item in queue) queue.remove(item) else queue.add(item)
         results.clear()
     }
-    fun transferBatch() {
-        if (!active || busy || queue.isEmpty() || loadedPath != remotePath) return
-        val root = tree ?: return
-        val folder = localPath.lastOrNull() ?: return
-        val path = remotePath
+    fun transferBatch(destination:String?=null, sourceTree:Uri?=tree, phoneFolder:String?=localPath.lastOrNull()) {
+        if (!active || busy || queue.isEmpty() || (destination==null && loadedPath != remotePath)) return
+        val root = sourceTree ?: return
+        val folder = phoneFolder ?: return
+        val path = destination ?: remotePath
         busy = true
         results.clear()
         stopQueue = false
@@ -325,7 +325,7 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
           }
           busy = false
           localRefresh++
-          load(path)
+          load(remotePath)
         }
     }
     var operation by remember { mutableStateOf("") }
@@ -361,6 +361,60 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
         AlertDialog(onDismissRequest = { pending = null }, title = { Text(if (upload) "Upload file?" else "Download file?") }, text = { Text(entry.name + "\nExisting files will not be intentionally overwritten.") }, confirmButton = { TextButton(onClick = { pending = null; queue.clear(); queue.add(QueueItem(entry, upload)); transferBatch() }) { Text("Transfer") } }, dismissButton = { TextButton(onClick = { pending = null }) { Text("Cancel") } })
     }
     var showQueue by remember { mutableStateOf(false) }
+    var copyItems by remember { mutableStateOf(emptyList<BrowserEntry>()) }
+    var copyRoot by remember { mutableStateOf<Uri?>(null) }
+    var copyFolder by remember { mutableStateOf<String?>(null) }
+    var copyPath by remember { mutableStateOf("/") }
+    var copyListing by remember { mutableStateOf(emptyList<BrowserEntry>()) }
+    var copyReady by remember { mutableStateOf(false) }
+    var copyError by remember { mutableStateOf("") }
+    var copyRefresh by remember { mutableIntStateOf(0) }
+    var copyNewFolder by remember { mutableStateOf(false) }
+    var copyName by remember { mutableStateOf("") }
+    var copyCreating by remember { mutableStateOf(false) }
+    fun beginCopy(entries:List<BrowserEntry>) {
+        if(!active || busy || queue.isNotEmpty() || results.isNotEmpty() || tree==null || entries.isEmpty()) return
+        copyRoot=tree;copyFolder=localPath.lastOrNull();copyPath="/";copyReady=false;copyItems=entries.toList()
+    }
+    LaunchedEffect(copyItems,copyPath,copyRefresh) {
+        if(copyItems.isEmpty()) return@LaunchedEffect
+        copyReady=false;copyListing=emptyList();copyError="Loading..."
+        val path=copyPath
+        val result=withContext(Dispatchers.IO) { runCatching {
+            val (source,target)=endpoints()
+            FtpBrowser.list(source,target,port,path)
+        } }
+        copyListing=result.getOrDefault(emptyList()).filter { it.directory }
+        copyReady=result.isSuccess
+        copyError=result.exceptionOrNull()?.message ?: ""
+    }
+    if(copyItems.isNotEmpty()) AlertDialog(onDismissRequest={if(!copyCreating) copyItems=emptyList()},title={Text("Copy to Switch 2")},text={
+        Column(Modifier.heightIn(max=420.dp)) {
+            Text("${copyItems.size} selected • $copyPath")
+            Row {
+                TextButton(enabled=copyPath!="/" && !copyCreating,onClick={copyReady=false;copyPath=FtpBrowser.parentPath(copyPath)}) { Text("Up") }
+                TextButton(enabled=copyReady && !copyCreating,onClick={copyNewFolder=true;copyName=""}) { Text("New folder") }
+                TextButton(enabled=!copyCreating,onClick={copyReady=false;copyRefresh++}) { Text("Refresh") }
+            }
+            if(copyError.isNotBlank()) Text(copyError)
+            LazyColumn(Modifier.weight(1f,fill=false)) {
+                items(copyListing,key={it.name}) { entry ->
+                    TextButton(enabled=copyReady && !copyCreating,onClick={copyReady=false;copyPath=FtpBrowser.childPath(copyPath,entry.name)}) { Text("📁 "+entry.name) }
+                }
+            }
+        }
+    },confirmButton={TextButton(enabled=copyReady && !copyCreating && !busy && active,onClick={
+        val entries=copyItems;val root=copyRoot;val folder=copyFolder;val destination=copyPath
+        copyItems=emptyList();queue.addAll(entries.map { QueueItem(it,true) });transferBatch(destination,root,folder);showQueue=true
+    }) { Text("Copy here") }},dismissButton={TextButton(enabled=!copyCreating,onClick={copyItems=emptyList()}) { Text("Cancel") }})
+    if(copyNewFolder) AlertDialog(onDismissRequest={copyNewFolder=false},title={Text("New destination folder")},text={OutlinedTextField(value=copyName,onValueChange={copyName=it},singleLine=true)},confirmButton={TextButton(enabled=FtpBrowser.validName(copyName),onClick={
+        val path=copyPath;val name=copyName;copyNewFolder=false;copyCreating=true;copyReady=false
+        scope.launch {
+            val result=withContext(Dispatchers.IO) { runCatching { val (source,target)=endpoints();FtpBrowser.mutate(source,target,port,path,"Create folder",null,name) } }
+            copyCreating=false
+            if(result.isSuccess) copyRefresh++ else {copyError=result.exceptionOrNull()?.message ?: "Cannot create folder"}
+        }
+    }) { Text("Create") }},dismissButton={TextButton(onClick={copyNewFolder=false}) { Text("Cancel") }})
     val bookmarks=remember { context.getSharedPreferences("ftp_bookmarks",0) }
     var profiles by remember { mutableStateOf(bookmarks.getStringSet("profiles",emptySet()).orEmpty().toList().sorted()) }
     var favorites by remember { mutableStateOf(bookmarks.getStringSet("paths",emptySet()).orEmpty().filter { FtpBrowser.validPath(it) }.sorted()) }
@@ -424,11 +478,15 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             TextButton(onClick = { picker.launch(null) }, enabled = !busy && queue.isEmpty() && results.isEmpty()) { Text("Choose folder") }
             TextButton(onClick = { localPath = localPath.dropLast(1) }, enabled = localPath.size > 1 && !busy && queue.isEmpty() && results.isEmpty()) { Text("Parent folder") }
             }
+            Row {
+                TextButton(enabled=!busy && active && tree!=null && results.isEmpty() && queue.all { it.upload } && localVisible.isNotEmpty(),onClick={queue.clear();queue.addAll(localVisible.map { QueueItem(it,true) })}) { Text("Select all") }
+                TextButton(enabled=!busy && active && queue.isNotEmpty() && queue.all { it.upload },onClick={val entries=queue.map { it.entry };queue.clear();beginCopy(entries)}) { Text("Copy to…") }
+            }
             Text(localStatus,style=MaterialTheme.typography.bodySmall)
             if(gridView) LazyVerticalGrid(columns=GridCells.Adaptive(100.dp),modifier=Modifier.weight(1f).fillMaxWidth()) {
                 items(localVisible,key={it.id}) { entry ->
                     Column(horizontalAlignment=androidx.compose.ui.Alignment.CenterHorizontally) {
-                        TextButton(onClick={if(entry.directory) localPath=localPath+entry.id else if(multi || queue.isNotEmpty()) enqueue(entry,true) else pending=entry to true},enabled=!busy && (if(entry.directory) queue.isEmpty() && results.isEmpty() else active && tree!=null && loadedPath==remotePath)) {
+                        TextButton(onClick={if(entry.directory) localPath=localPath+entry.id else if(multi || queue.isNotEmpty()) enqueue(entry,true) else beginCopy(listOf(entry))},enabled=!busy && (if(entry.directory) queue.isEmpty() && results.isEmpty() else active && tree!=null)) {
                             Column(horizontalAlignment=androidx.compose.ui.Alignment.CenterHorizontally) {
                                 BrowserFileIcon(entry.directory)
                                 Text(entry.name,maxLines=2,overflow=TextOverflow.Ellipsis,textAlign=TextAlign.Center,style=MaterialTheme.typography.bodySmall)
@@ -436,7 +494,7 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
                             }
                         }
                         Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
-                            Checkbox(checked=QueueItem(entry,true) in queue,onCheckedChange={enqueue(entry,true)},enabled=!busy && active && tree!=null && loadedPath==remotePath,modifier=Modifier.semantics { contentDescription="Select "+entry.name })
+                            Checkbox(checked=QueueItem(entry,true) in queue,onCheckedChange={enqueue(entry,true)},enabled=!busy && active && tree!=null,modifier=Modifier.semantics { contentDescription="Select "+entry.name })
 
                         }
                     }
@@ -444,8 +502,8 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             } else LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
             items(localVisible,key={it.id}) { entry ->
                 Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
-                    Checkbox(modifier=Modifier.semantics { contentDescription = "Select "+(if(entry.directory) "folder " else "file ")+entry.name },checked=QueueItem(entry,true) in queue,onCheckedChange={enqueue(entry,true)},enabled=!busy && active && tree!=null && loadedPath==remotePath)
-                    TextButton(modifier=Modifier.weight(1f),onClick={if(entry.directory) localPath=localPath+entry.id else if(multi || queue.isNotEmpty()) enqueue(entry,true) else pending=entry to true},enabled=!busy && (if(entry.directory) queue.isEmpty() && results.isEmpty() else active && loadedPath==remotePath)) {
+                    Checkbox(modifier=Modifier.semantics { contentDescription = "Select "+(if(entry.directory) "folder " else "file ")+entry.name },checked=QueueItem(entry,true) in queue,onCheckedChange={enqueue(entry,true)},enabled=!busy && active && tree!=null)
+                    TextButton(modifier=Modifier.weight(1f),onClick={if(entry.directory) localPath=localPath+entry.id else if(multi || queue.isNotEmpty()) enqueue(entry,true) else beginCopy(listOf(entry))},enabled=!busy && (if(entry.directory) queue.isEmpty() && results.isEmpty() else active && tree!=null)) {
                         Text(BrowserPresentation.label(entry,false),modifier=Modifier.fillMaxWidth(),maxLines=2,overflow=TextOverflow.Ellipsis)
                     }
                 }
@@ -469,7 +527,7 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             if(gridView) LazyVerticalGrid(columns=GridCells.Adaptive(100.dp),modifier=Modifier.weight(1f).fillMaxWidth()) {
                 items(remoteVisible,key={it.name}) { entry ->
                     Column(horizontalAlignment=androidx.compose.ui.Alignment.CenterHorizontally) {
-                        TextButton(onClick={if(entry.directory) load(FtpBrowser.childPath(remotePath,entry.name)) else if(multi || queue.isNotEmpty()) enqueue(entry,false) else pending=entry to false},enabled=!busy && (if(entry.directory) queue.isEmpty() && results.isEmpty() else active && tree!=null && loadedPath==remotePath)) {
+                        TextButton(onClick={if(entry.directory) load(FtpBrowser.childPath(remotePath,entry.name)) else if(multi || queue.isNotEmpty()) enqueue(entry,false) else pending=entry to false},enabled=!busy && (if(entry.directory) queue.isEmpty() && results.isEmpty() else active && tree!=null)) {
                             Column(horizontalAlignment=androidx.compose.ui.Alignment.CenterHorizontally) {
                                 BrowserFileIcon(entry.directory)
                                 Text(entry.name,maxLines=2,overflow=TextOverflow.Ellipsis,textAlign=TextAlign.Center,style=MaterialTheme.typography.bodySmall)
