@@ -112,7 +112,7 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
         confirmInstall = false
         scope.launch {
             val result = withContext(Dispatchers.IO) { runCatching {
-                val files = HomebrewInstall.plan(item.directory).map { InstalledFile(it.second,it.first.length()) }
+                val files = HomebrewInstall.plan(item.directory).map { InstalledFile(it.second,it.first.length(),HomebrewBackup.hash(it.first)) }
                 val count = HomebrewInstall.install(item.directory, sourceIp, targetIp, port, task) { currentConnection == token }
                 receiptStore.add(InstallReceipt(identity.first,identity.second,identity.third,"$targetIp:$port",System.currentTimeMillis(),files))
                 count
