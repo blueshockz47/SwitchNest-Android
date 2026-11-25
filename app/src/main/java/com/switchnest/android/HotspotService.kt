@@ -141,9 +141,10 @@ class HotspotService : Service() {
                         val code = reply[3].toInt() and 15
                         val name = when (code) { 0 -> "NOERROR"; 1 -> "FORMERR"; 2 -> "SERVFAIL"; 3 -> "NXDOMAIN"; 4 -> "NOTIMP"; 5 -> "REFUSED"; else -> "OTHER" }
                         val answers = ((reply[6].toInt() and 255) shl 8) or (reply[7].toInt() and 255)
-                        return "RCODE $code ($name), answers: $answers"
+                        val ra = (reply[3].toInt() and 128) != 0
+                        return "RCODE $code ($name), answers: $answers, RA=$ra"
                     }
-                    val udp = runCatching {
+                    fun udpProbe() = runCatching {
                         DatagramSocket(null).use { socket ->
                             socket.bind(InetSocketAddress(gateway, 0))
                             socket.connect(gateway, 53)
@@ -154,7 +155,7 @@ class HotspotService : Service() {
                             describe(reply.data, reply.length)
                         }
                     }.getOrElse { it.javaClass.simpleName }
-                    val tcp = runCatching {
+                    fun tcpProbe() = runCatching {
                         Socket().use { socket ->
                             socket.bind(InetSocketAddress(gateway, 0))
                             socket.connect(InetSocketAddress(gateway, 53), 1200)
@@ -171,7 +172,13 @@ class HotspotService : Service() {
                             describe(reply, size)
                         }
                     }.getOrElse { it.javaClass.simpleName }
-                    "Gateway UDP DNS: $udp\nGateway TCP DNS: $tcp\nHost-side probe only; client DNS routing unverified."
+                    val udp = udpProbe()
+                    val tcp = tcpProbe()
+                    query[2] = 1 // RD: request recursion, reserved .invalid name only
+                    query[1] = 0x4f
+                    val udpRecursive = udpProbe()
+                    val tcpRecursive = tcpProbe()
+                    "Gateway UDP DNS (RD=0): $udp\nGateway TCP DNS (RD=0): $tcp\nGateway UDP DNS (RD=1): $udpRecursive\nGateway TCP DNS (RD=1): $tcpRecursive\nHost-side probe only; client DNS routing unverified."
                 } ?: "Local DNS probes skipped: gateway unconfirmed"
                 "Local-only API requested; client internet isolation requires external test.\nHotspot IPv4: $hotspot\nLocal IPv4 candidates: ${addresses.joinToString().ifEmpty { "none" }}\nUDP 53 loopback bind: ${if (port) "available" else "unavailable"}. Hotspot DNS routing not verified.\n$localDns\nNintendo check: ctest.p01.ctest.srv.nintendo.net (not queried; console test required). Custom DNS requires port 53; no upstream fallback."
             }.getOrElse { "Diagnostics unavailable: ${it.javaClass.simpleName}" }
