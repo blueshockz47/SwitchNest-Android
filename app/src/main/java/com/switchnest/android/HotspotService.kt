@@ -2,6 +2,8 @@ package com.switchnest.android
 import android.app.*
 import android.content.*
 import android.net.wifi.WifiManager
+import android.net.wifi.p2p.WifiP2pManager
+import android.net.wifi.p2p.WifiP2pConfig
 import android.os.*
 import java.net.*
 import androidx.compose.runtime.*
@@ -23,6 +25,46 @@ class HotspotService : Service() {
     }
     var ui by mutableStateOf(HotspotUi())
         private set
+    private var direct = false
+    private var p2p: WifiP2pManager? = null
+    private var channel: WifiP2pManager.Channel? = null
+    private var ownsGroup = false
+    private fun startDirect(token: Int) {
+        val prefs = getSharedPreferences("hotspot", MODE_PRIVATE)
+        val name = prefs.getString("ssid", "DIRECT-SN-SwitchNest")!!
+        val password = prefs.getString("password", "")!!
+        require(name.matches(Regex("DIRECT-[A-Za-z0-9]{2}-.+")) && name.toByteArray().size <= 32 && password.length in 8..63 && password.all { it.code in 32..126 }) { "Invalid Wi-Fi Direct credentials" }
+        val manager = getSystemService(Context.WIFI_P2P_SERVICE) as WifiP2pManager
+        val ch = manager.initialize(this, mainLooper, null) ?: error("Wi-Fi Direct unavailable")
+        p2p = manager
+        channel = ch
+        val config = WifiP2pConfig.Builder().setNetworkName(name).setPassphrase(password).setGroupOperatingBand(WifiP2pConfig.GROUP_OWNER_BAND_2GHZ).build()
+        manager.requestGroupInfo(ch) { existing ->
+            if (token != generation) return@requestGroupInfo
+            if (existing != null) { ui = HotspotUi(HotspotState.ERROR, message = "Existing Wi-Fi Direct group; disconnect it first"); return@requestGroupInfo }
+            manager.createGroup(ch, config, object : WifiP2pManager.ActionListener {
+                override fun onFailure(reason: Int) { if (token == generation) ui = HotspotUi(HotspotState.ERROR, message = "Wi-Fi Direct failed: $reason") }
+                override fun onSuccess() {
+                    if (token != generation) { manager.removeGroup(ch, null); return }
+                    ownsGroup = true
+                    pollDirect(token, 12)
+                }
+            })
+        }
+    }
+    private fun pollDirect(token: Int, remaining: Int) {
+        if (token != generation) return
+        val manager = p2p ?: return
+        val ch = channel ?: return
+        manager.requestGroupInfo(ch) { group ->
+            if (token != generation) return@requestGroupInfo
+            if (group != null && group.isGroupOwner) {
+                ui = HotspotUi(HotspotState.ACTIVE, group.networkName.orEmpty(), group.passphrase.orEmpty(), "Experimental Wi-Fi Direct group; isolation unverified")
+                retryDetection(token, 10)
+            } else if (remaining > 0) ticker.postDelayed({ pollDirect(token, remaining - 1) }, 500)
+            else { stopHotspot(); ui = HotspotUi(HotspotState.ERROR, message = "Wi-Fi Direct group not ready") }
+        }
+    }
     private var reservation: WifiManager.LocalOnlyHotspotReservation? = null
     @Volatile private var generation = 0
     var detectedIp by mutableStateOf("")
@@ -217,6 +259,7 @@ class HotspotService : Service() {
         val token = ++generation
         ui = HotspotUi(HotspotState.STARTING, message = "Starting local-only hotspot")
         try {
+            if (direct) { startDirect(token); return }
             val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
             wifi.startLocalOnlyHotspot(object : WifiManager.LocalOnlyHotspotCallback() {
                 override fun onStarted(value: WifiManager.LocalOnlyHotspotReservation) {
@@ -257,6 +300,7 @@ class HotspotService : Service() {
         hotspotIp = ""
         checking = false
         diagnostics = "Not checked"
+        if (ownsGroup) { channel?.let { p2p?.removeGroup(it, null) }; ownsGroup = false }
         reservation?.close()
         reservation = null
         ui = HotspotUi()
@@ -272,6 +316,7 @@ class HotspotService : Service() {
         startForeground(1, Notification.Builder(this, "hotspot").setSmallIcon(android.R.drawable.stat_sys_upload).setContentTitle("SwitchNest offline hotspot").setContentText("Local-only hotspot session; open app for status").setContentIntent(open).setOngoing(true).addAction(Notification.Action.Builder(null, "Stop", stop).build()).build())
         instance = this
         retries = 0
+        direct = getSharedPreferences("hotspot", MODE_PRIVATE).getBoolean("direct", false)
         startHotspot()
         return START_NOT_STICKY
     }
