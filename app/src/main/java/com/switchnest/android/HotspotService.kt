@@ -29,7 +29,17 @@ class HotspotService : Service() {
     private var p2p: WifiP2pManager? = null
     private var channel: WifiP2pManager.Channel? = null
     private var ownsGroup = false
+    private fun hasDirectPermission(): Boolean {
+        val permission = if (Build.VERSION.SDK_INT >= 33) android.Manifest.permission.NEARBY_WIFI_DEVICES else android.Manifest.permission.ACCESS_FINE_LOCATION
+        return checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
+    private fun directPermissionError() {
+        stopHotspot()
+        ui = HotspotUi(HotspotState.ERROR, message = "Wi-Fi Direct permission unavailable")
+    }
+    @android.annotation.SuppressLint("MissingPermission")
     private fun startDirect(token: Int) {
+        if (!hasDirectPermission()) { directPermissionError(); return }
         val prefs = getSharedPreferences("hotspot", MODE_PRIVATE)
         val name = prefs.getString("ssid", "DIRECT-SN-SwitchNest")!!
         val password = prefs.getString("password", "")!!
@@ -39,31 +49,34 @@ class HotspotService : Service() {
         p2p = manager
         channel = ch
         val config = WifiP2pConfig.Builder().setNetworkName(name).setPassphrase(password).setGroupOperatingBand(WifiP2pConfig.GROUP_OWNER_BAND_2GHZ).build()
-        manager.requestGroupInfo(ch) { existing ->
+        try { manager.requestGroupInfo(ch) { existing ->
             if (token != generation) return@requestGroupInfo
             if (existing != null) { ui = HotspotUi(HotspotState.ERROR, message = "Existing Wi-Fi Direct group; disconnect it first"); return@requestGroupInfo }
-            manager.createGroup(ch, config, object : WifiP2pManager.ActionListener {
+            if (!hasDirectPermission()) { directPermissionError(); return@requestGroupInfo }
+            try { manager.createGroup(ch, config, object : WifiP2pManager.ActionListener {
                 override fun onFailure(reason: Int) { if (token == generation) ui = HotspotUi(HotspotState.ERROR, message = "Wi-Fi Direct failed: $reason") }
                 override fun onSuccess() {
-                    if (token != generation) { manager.removeGroup(ch, null); return }
+                    if (token != generation) { runCatching { manager.removeGroup(ch, null) }; return }
                     ownsGroup = true
                     pollDirect(token, 12)
                 }
-            })
-        }
+            }) } catch (e: SecurityException) { directPermissionError() }
+        } } catch (e: SecurityException) { directPermissionError() }
     }
+    @android.annotation.SuppressLint("MissingPermission")
     private fun pollDirect(token: Int, remaining: Int) {
         if (token != generation) return
         val manager = p2p ?: return
         val ch = channel ?: return
-        manager.requestGroupInfo(ch) { group ->
+        if (!hasDirectPermission()) { directPermissionError(); return }
+        try { manager.requestGroupInfo(ch) { group ->
             if (token != generation) return@requestGroupInfo
             if (group != null && group.isGroupOwner) {
                 ui = HotspotUi(HotspotState.ACTIVE, group.networkName.orEmpty(), group.passphrase.orEmpty(), "Experimental Wi-Fi Direct group; isolation unverified")
                 retryDetection(token, 10)
             } else if (remaining > 0) ticker.postDelayed({ pollDirect(token, remaining - 1) }, 500)
             else { stopHotspot(); ui = HotspotUi(HotspotState.ERROR, message = "Wi-Fi Direct group not ready") }
-        }
+        } } catch (e: SecurityException) { directPermissionError() }
     }
     private var reservation: WifiManager.LocalOnlyHotspotReservation? = null
     @Volatile private var generation = 0
@@ -300,7 +313,7 @@ class HotspotService : Service() {
         hotspotIp = ""
         checking = false
         diagnostics = "Not checked"
-        if (ownsGroup) { channel?.let { p2p?.removeGroup(it, null) }; ownsGroup = false }
+        if (ownsGroup) { channel?.let { runCatching { p2p?.removeGroup(it, null) } }; ownsGroup = false }
         reservation?.close()
         reservation = null
         ui = HotspotUi()
