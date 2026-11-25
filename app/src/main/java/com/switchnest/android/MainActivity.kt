@@ -26,6 +26,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
@@ -83,24 +87,27 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
     var password by remember { mutableStateOf(prefs.getString("password", "").orEmpty()) }
     val editable = hotspot.state == HotspotState.OFF || hotspot.state == HotspotState.ERROR
     val valid = !direct || (ssid.matches(Regex("DIRECT-[A-Za-z0-9]{2}-.+")) && ssid.toByteArray().size <= 32 && password.length in 8..63 && password.all { it.code in 32..126 })
-    Scaffold { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("SwitchNest", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
-            Text("Android Edition • ${BuildConfig.VERSION_NAME}")
-            Text("Phase 5.0A • ${BuildConfig.GIT_COMMIT}")
-            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Appearance", style = MaterialTheme.typography.titleMedium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        NestThemeMode.values().forEach { mode ->
-                            FilterChip(selected = themeMode == mode, onClick = { changeTheme(mode) }, label = { Text(mode.name.lowercase().replaceFirstChar { it.uppercase() }) })
-                        }
-                    }
-                }
+    var tab by rememberSaveable { mutableStateOf(0) }
+    val tabs = listOf("Home","FTP","Homebrew","Settings")
+    val symbols = listOf("⌂","⇄","▣","⚙")
+    Scaffold(bottomBar = {
+        NavigationBar {
+            tabs.forEachIndexed { index, label ->
+                NavigationBarItem(selected = tab == index,onClick = { tab = index },icon = { Text(symbols[index],style = MaterialTheme.typography.titleLarge) },label = { Text(label, maxLines = 1) })
             }
+        }
+    }) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
+                Text("SwitchNest", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
+                Text(if (tab == 0) "Android Edition • ${BuildConfig.VERSION_NAME}" else tabs[tab], style = MaterialTheme.typography.titleMedium)
+            }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                RetainedPage(tab == 0) {
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=16.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Connection status", style = MaterialTheme.typography.titleMedium)
+                    Text("Hotspot configuration", style = MaterialTheme.typography.titleMedium)
                     val statusColor = when(hotspot.state) {
                         HotspotState.ACTIVE -> MaterialTheme.colorScheme.primary
                         HotspotState.ERROR -> MaterialTheme.colorScheme.error
@@ -109,13 +116,17 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
                     }
                     Text(hotspot.state.name, color = statusColor, style = MaterialTheme.typography.labelLarge)
                     Text(hotspot.message)
+                    Text(hotspotIp.ifEmpty { "Gateway not detected" }, style = MaterialTheme.typography.headlineMedium)
+                    Text(if (direct) "Wi-Fi Direct" else "AndroidShare", style = MaterialTheme.typography.bodyMedium)
                 }
             }
             OutlinedCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Offline Hotspot", style = MaterialTheme.typography.titleMedium)
                     if (hotspot.state == HotspotState.ACTIVE) {
-                        WifiCredentials(hotspot.ssid, hotspot.password)
+                        var showCredentials by remember { mutableStateOf(false) }
+                        OutlinedButton(onClick = { showCredentials = !showCredentials }) { Text(if (showCredentials) "Hide Wi-Fi credentials" else "Show Wi-Fi credentials") }
+                        if (showCredentials) WifiCredentials(hotspot.ssid, hotspot.password)
                         Text("Internet isolation: client verification pending; not guaranteed by hotspot mode")
                     }
                     if (editable) {
@@ -150,8 +161,55 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
 
                 }
             }
-            key(hotspotIp, ip, port, hotspot.state) { FtpBrowserPanel(hotspotIp, ip, port.toIntOrNull() ?: 0, hotspot.state == HotspotState.ACTIVE) }
-            HomebrewManagerPanel(hotspotIp, ip, port.toIntOrNull() ?: 0, hotspot.state == HotspotState.ACTIVE)
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { tab = 1 },modifier = Modifier.weight(1f)) { Text("FTP Manager") }
+                            OutlinedButton(onClick = { tab = 2 },modifier = Modifier.weight(1f)) { Text("Homebrew") }
+                        }
+                    }
+                }
+                RetainedPage(tab == 1) {
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+                        key(hotspotIp, ip, port, hotspot.state) { FtpBrowserPanel(hotspotIp, ip, port.toIntOrNull() ?: 0, hotspot.state == HotspotState.ACTIVE) }
+                    }
+                }
+                RetainedPage(tab == 2) {
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+                        HomebrewManagerPanel(hotspotIp, ip, port.toIntOrNull() ?: 0, hotspot.state == HotspotState.ACTIVE)
+                    }
+                }
+                RetainedPage(tab == 3) {
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Appearance", style = MaterialTheme.typography.titleMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        NestThemeMode.values().forEach { mode ->
+                            FilterChip(selected = themeMode == mode, onClick = { changeTheme(mode) }, label = { Text(mode.name.lowercase().replaceFirstChar { it.uppercase() }) })
+                        }
+                    }
+                }
+            }
+
+                        Text("SwitchNest Android ${BuildConfig.VERSION_NAME}")
+                        Text("Phase 5.0B • ${BuildConfig.GIT_COMMIT}",style=MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Keep managers composed so navigation does not dispose active transfer scopes.
+// Hidden pages are not placed, so their ordinary controls cannot receive touches.
+@Composable
+private fun RetainedPage(visible: Boolean, content: @Composable () -> Unit) {
+    Layout(content = content, modifier = if (visible) Modifier.fillMaxSize() else Modifier.size(0.dp)) { measurables, constraints ->
+        if (visible) {
+            val children = measurables.map { it.measure(constraints) }
+            layout(constraints.maxWidth,constraints.maxHeight) { children.forEach { it.placeRelative(0,0) } }
+        } else {
+            layout(0,0) {}
         }
     }
 }
