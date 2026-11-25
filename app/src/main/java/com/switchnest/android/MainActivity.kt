@@ -89,11 +89,11 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
     val valid = !direct || (ssid.matches(Regex("DIRECT-[A-Za-z0-9]{2}-.+")) && ssid.toByteArray().size <= 32 && password.length in 8..63 && password.all { it.code in 32..126 })
     var tab by rememberSaveable { mutableStateOf(0) }
     val tabs = listOf("Home","FTP","Homebrew","Settings")
-    val symbols = listOf("⌂","⇄","▣","⚙")
+
     Scaffold(bottomBar = {
         NavigationBar {
             tabs.forEachIndexed { index, label ->
-                NavigationBarItem(selected = tab == index,onClick = { tab = index },icon = { Text(symbols[index],style = MaterialTheme.typography.titleLarge) },label = { Text(label, maxLines = 1) })
+                NavigationBarItem(selected = tab == index,onClick = { tab = index },icon = { NestNavIcon(index) },label = { Text(label, maxLines = 1) })
             }
         }
     }) { padding ->
@@ -195,7 +195,7 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
             }
 
                         Text("SwitchNest Android ${BuildConfig.VERSION_NAME}")
-                        Text("Phase 5.0C • ${BuildConfig.GIT_COMMIT}",style=MaterialTheme.typography.bodySmall)
+                        Text("Phase 5.0E • ${BuildConfig.GIT_COMMIT}",style=MaterialTheme.typography.bodySmall)
                     }
                 }
             }
