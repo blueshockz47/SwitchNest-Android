@@ -62,13 +62,13 @@ class MainActivity : ComponentActivity() {
         setContent {
             val service = HotspotService.instance
             MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF65E5AE), background = Color(0xFF10151E), surface = Color(0xFF1A2430))) {
-                Dashboard(service?.ui ?: if (error.isEmpty()) HotspotUi() else HotspotUi(HotspotState.ERROR, message = error), ::requestHotspot, ::stopHotspot, service?.diagnostics ?: "Not checked", service?.checking ?: false, { service?.checkNetwork() }, { service?.checkFtp(it) }, service?.dnsStatus ?: "DNS stopped", { service?.startDns(it) }, { service?.stopDns() }, service?.detectedIp.orEmpty(), service?.hotspotIp.orEmpty(), { service?.discoverSwitch() }, { service?.detectHotspotIp() })
+                Dashboard(service?.ui ?: if (error.isEmpty()) HotspotUi() else HotspotUi(HotspotState.ERROR, message = error), ::requestHotspot, ::stopHotspot, service?.diagnostics ?: "Not checked", service?.checking ?: false, { service?.checkNetwork() }, { service?.checkFtp(it) }, service?.dnsStatus ?: "DNS stopped", { service?.startDns(it) }, { service?.stopDns() }, service?.detectedIp.orEmpty(), service?.hotspotIp.orEmpty(), { service?.discoverSwitch() }, { service?.detectHotspotIp() }, service?.httpStatus ?: "Local HTTP test stopped", { service?.startHttp() }, { service?.stopHttp() })
             }
         }
     }
 }
 @Composable
-fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnostics: String, checking: Boolean, checkNetwork: () -> Unit, checkFtp: (String) -> Unit, dnsStatus: String, startDns: (String) -> Unit, stopDns: () -> Unit, detectedIp: String, hotspotIp: String, discover: () -> Unit, detectHotspot: () -> Unit) {
+fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnostics: String, checking: Boolean, checkNetwork: () -> Unit, checkFtp: (String) -> Unit, dnsStatus: String, startDns: (String) -> Unit, stopDns: () -> Unit, detectedIp: String, hotspotIp: String, discover: () -> Unit, detectHotspot: () -> Unit, httpStatus: String, startHttp: () -> Unit, stopHttp: () -> Unit) {
     var ip by remember { mutableStateOf("") }
     var dnsIp by remember { mutableStateOf("") }
     LaunchedEffect(detectedIp) { if (detectedIp.isNotEmpty()) ip = detectedIp }
@@ -101,6 +101,10 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
                         OutlinedButton(onClick = { startDns(dnsIp) }) { Text("Start local DNS") }
                         OutlinedButton(onClick = stopDns) { Text("Stop local DNS") }
                         Text(dnsStatus)
+                        Text("Custom DNS is optional; Android controls hotspot DHCP and system DNS.")
+                        OutlinedButton(onClick = startHttp) { Text("Start local HTTP test") }
+                        OutlinedButton(onClick = stopHttp) { Text("Stop local HTTP test") }
+                        Text(httpStatus)
                     }
 
                 }
