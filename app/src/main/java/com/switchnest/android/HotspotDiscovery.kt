@@ -21,12 +21,12 @@ object HotspotDiscovery {
     }
     fun find(iface: InterfaceAddress, active: () -> Boolean): List<String> {
         val source = iface.address
-        val pool = Executors.newFixedThreadPool(12)
+        val pool = Executors.newFixedThreadPool(24)
         try {
             val tasks = hosts(source.address, iface.networkPrefixLength.toInt()).map { raw ->
                 java.util.concurrent.Callable {
                     if (!active()) return@Callable null
-                    listOf(1337, 5000).firstNotNullOfOrNull { port -> runCatching {
+                    listOf(1337, 5000).firstNotNullOfOrNull { port -> if (!active()) null else runCatching {
                         val target = InetAddress.getByAddress(raw)
                         Socket().use { socket ->
                             socket.bind(InetSocketAddress(source, 0))
@@ -40,7 +40,7 @@ object HotspotDiscovery {
                     }.getOrNull() }
                 }
             }
-            return pool.invokeAll(tasks, 25, TimeUnit.SECONDS).mapNotNull { runCatching { it.get() }.getOrNull() }
+            return pool.invokeAll(tasks, 35, TimeUnit.SECONDS).mapNotNull { runCatching { it.get() }.getOrNull() }
         } finally { pool.shutdownNow() }
     }
 }
