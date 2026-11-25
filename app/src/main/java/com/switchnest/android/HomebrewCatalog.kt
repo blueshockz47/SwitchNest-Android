@@ -15,13 +15,46 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 
 data class HomebrewEntry(val name: String, val repository: String, val category: String)
 object HomebrewCatalog {
     val starter = listOf(
-        HomebrewEntry("RetroArch-S2", "NerdsMcGee/retroarch-s2", "Emulators"),
-        HomebrewEntry("CivSwitch", "Gezine/CivSwitch", "Utilities"),
-        HomebrewEntry("SeedSwap", "Hinoaaaaaf212/SeedSwap", "Utilities")
+        HomebrewEntry("RetroArch", "NerdsMcGee/retroarch-s2", "Emulation"),
+        HomebrewEntry("SW2NES", "Rodpad/SW2NES", "Emulation"),
+        HomebrewEntry("SW2SNES", "Rodpad/SW2SNES", "Emulation"),
+        HomebrewEntry("SW2PS2", "Rodpad/SW2PS2", "Emulation"),
+        HomebrewEntry("Toronja (3DS)", "Olmectron/toronja", "Emulation"),
+        HomebrewEntry("OunceShell", "", "Tools"),
+        HomebrewEntry("Blacklist Tool (Switch 2)", "s8n/blacklist-tool", "Tools"),
+        HomebrewEntry("90DNS Tester", "souldbminerr/90DNS-Tester", "Tools"),
+        HomebrewEntry("Force Internal Speaker", "souldbminerr/switch_internal_speakers_nro", "Tools"),
+        HomebrewEntry("FTPD Plugin", "NerdsMcGee/kaihen-ftpd-plugin", "Tools"),
+        HomebrewEntry("Checkpoint", "wowilookgood/Checkpoint", "Tools"),
+        HomebrewEntry("PKSM", "wowilookgood/PKSM", "Tools"),
+        HomebrewEntry("NXGallery", "wowilookgood/NXGallery", "Tools"),
+        HomebrewEntry("Donkey Kong Country 2", "souldbminerr/DKC2Recomp-NX", "Games"),
+        HomebrewEntry("Donkey Kong Country 3", "souldbminerr/DKC3Recomp-NX", "Games"),
+        HomebrewEntry("xStarbound", "Sergaliciousnes/xStarbound-Switch2", "Games"),
+        HomebrewEntry("Super Mario 64 EX", "NerdsMcGee/sm64ex-alo-s2", "Games"),
+        HomebrewEntry("Sonic 3 AIR", "NerdsMcGee/sonic3air-s2", "Games"),
+        HomebrewEntry("Sonic Robo Blast 2", "misshexa66/SRB2-Ounce", "Games"),
+        HomebrewEntry("Dr. Robotnik Ring Racers", "misshexa66/RingRacers-Ounce", "Games"),
+        HomebrewEntry("UnleashedRecomp", "Lightmaxifrvr/UnleashedRecomp-NX2", "Games"),
+        HomebrewEntry("OpenRCT2", "souldbminerr/OpenRCT2-Switch", "Games"),
+        HomebrewEntry("Chiaki-ng/Akira", "chiaki-ng/akira-ounce", "Streaming"),
+        HomebrewEntry("Moonlight", "", "Streaming"),
+        HomebrewEntry("pokeplatinum", "cybervisi0n/pokeplatinum", "Games"),
+        HomebrewEntry("Dusklight", "wowilookgood/dusklight", "Games"),
+        HomebrewEntry("Nic Cage Eats Stuff", "PennyLoafer5/nces-switch2", "Games"),
+        HomebrewEntry("Angry Birds Reloaded", "githubuser77777/abreloaded_nx2", "Games"),
+        HomebrewEntry("Bad Apple!", "souldbminerr/bad-apple-switch", "Fun"),
+        HomebrewEntry("KaiTube", "Sank-kab/KaiTube", "Streaming"),
+        HomebrewEntry("Super Smash Bros. Melee", "Prlxd/melee-switch2-port", "Games"),
+        HomebrewEntry("KaiPlayer", "mizuiroame/kaiplayer", "Media"),
+        HomebrewEntry("Donut", "Rix565/ouncedonut", "Fun"),
+        HomebrewEntry("CivSwitch", "Gezine/CivSwitch", "Tools"),
+        HomebrewEntry("SeedSwap", "Hinoaaaaaf212/SeedSwap", "Tools")
     )
     fun validRepository(value: String) = value.matches(Regex("[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}")) && value.substringAfter('/') !in listOf(".", "..")
     fun filter(entries: List<HomebrewEntry>, query: String, category: String) = entries.filter {
@@ -184,7 +217,7 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
     var name by remember { mutableStateOf("") }
     var repo by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
-    val entries = (HomebrewCatalog.starter + custom).distinctBy { it.repository.lowercase(java.util.Locale.ROOT) }
+    val entries = (HomebrewCatalog.starter + custom).distinctBy { it.repository.ifBlank { it.name }.lowercase(java.util.Locale.ROOT) }
     val visible = HomebrewCatalog.filter(entries, query, category)
     confirmRemoval?.let { record ->
         AlertDialog(onDismissRequest = { confirmRemoval = null }, title = { Text("Remove recorded NRO files?") }, text = { Text("Close homebrew first and confirm the correct console. Verified NRO files will be renamed, not permanently deleted. Configurations and saves are left untouched. " + HomebrewUninstall.candidates(record).joinToString("\n") { it.path }) }, confirmButton = { TextButton(enabled = active && !receiptBusy,onClick = {
@@ -319,10 +352,11 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
                         TextButton(onClick = { browseHistory(entry, historyPage + 1) }, enabled = !loading && download == null && install == null && history.size == 10 && historyPage < 100) { Text("Next") }
                     }
                 } else release?.let { info ->
+                    if (entry.repository.equals("s8n/blacklist-tool",true)) Text("Warning: upstream blacklist changes may persist across resets and carry console-ban risk. Read upstream instructions and back up before use.")
                     Text("Version: " + info.tag + if (info.prerelease) " • Prerelease" else " • Stable")
                     Text("Published: " + info.published)
                     Text("NRO / ZIP assets: " + info.assets.size)
-                    info.assets.forEach { asset -> TextButton(onClick = { selectedAsset = asset }, enabled = !loading && download == null && install == null && staged == null && GithubReleases.validAsset(entry.repository, asset)) { Text(asset.name + " • " + BrowserPresentation.size(asset.size)) } }
+                    info.assets.filter { !entry.repository.equals("s8n/blacklist-tool",true) || it.name == "blacklist-tool-switch2.nro" }.forEach { asset -> TextButton(onClick = { selectedAsset = asset }, enabled = !loading && download == null && install == null && staged == null && GithubReleases.validAsset(entry.repository, asset)) { Text(asset.name + " • " + BrowserPresentation.size(asset.size)) } }
                     confirmedAsset?.let { Text("Selected: $it") }
                     Text("Release notes", style = MaterialTheme.typography.titleSmall)
                     Text(info.notes.ifBlank { "No release notes" })
@@ -357,21 +391,22 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
             }) { Text("Recovery manager") }
             OutlinedButton(onClick = { receiptStatus = ""; showInstalled = true }, enabled = !loading && download == null && install == null) { Text("Installation history (" + receipts.size + ")") }
             OutlinedTextField(value = query, onValueChange = { query = it }, label = { Text("Search homebrew") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            Row { listOf("All", "Emulators", "Utilities", "Custom").forEach { item ->
-                TextButton(onClick = { category = item }, modifier = Modifier.weight(1f)) { Text(if (category == item) "✓ $item" else item) }
+            Row(Modifier.horizontalScroll(rememberScrollState())) { (listOf("All") + entries.map { it.category }.distinct().sorted()).forEach { item ->
+                FilterChip(selected = category == item, onClick = { category = item }, label = { Text(item) }) // category chip
+                /*TextButton(onClick = { category = item }) { Text(if (category == item) "✓ $item" else item) }*/
             } }
             OutlinedButton(onClick = { name = ""; repo = ""; adding = true }) { Text("Add repository") }
             Text("${visible.size} projects")
             visible.forEach { entry ->
                 HorizontalDivider()
                 Text(entry.name, style = MaterialTheme.typography.titleSmall)
-                Text(entry.repository + " • " + entry.category)
+                Text(entry.repository.ifBlank { "Repository not yet identified" } + " • " + entry.category)
                 receipts.lastOrNull { it.repo.equals(entry.repository,true) }?.let { Text(if (it.removed) "Recorded removal: " + it.tag else "Recorded installation: " + it.tag + " • verify on console") }
                 Row {
-                    TextButton(onClick = {
+                    TextButton(enabled = HomebrewCatalog.validRepository(entry.repository), onClick = {
                         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/" + entry.repository))) }.onFailure { message = "No browser available" }
                     }) { Text("Repository") }
-                    TextButton(onClick = { checkRelease(entry) }, enabled = !loading && download == null && install == null) { Text("Releases") }
+                    TextButton(onClick = { checkRelease(entry) }, enabled = HomebrewCatalog.validRepository(entry.repository) && !loading && download == null && install == null) { Text("Releases") }
                     if (entry in custom) TextButton(onClick = { custom.remove(entry); save() }) { Text("Remove") }
                 }
             }
