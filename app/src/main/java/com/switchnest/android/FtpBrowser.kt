@@ -26,21 +26,22 @@ data class BrowserEntry(val name: String, val directory: Boolean, val size: Long
 data class QueueItem(val entry: BrowserEntry, val upload: Boolean)
 data class QueueResult(val item: QueueItem, val success: Boolean, val message: String)
 
-class TransferMonitor(val name: String, val total: Long, val upload: Boolean) {
+class TransferMonitor(val name: String, val total: Long, val upload: Boolean, private val parent: TransferMonitor? = null) {
     val bytes = java.util.concurrent.atomic.AtomicLong(0)
     private val state = java.util.concurrent.atomic.AtomicInteger(0)
     val started = android.os.SystemClock.elapsedRealtime()
     val cancelled: Boolean get() = state.get() == 1
     val cancellable: Boolean get() = state.get() == 0
     fun cancel() { state.compareAndSet(0, 1) }
-    fun check() { if (cancelled) throw java.io.InterruptedIOException("Transfer cancelled") }
-    fun finalizeTransfer() { if (!state.compareAndSet(0, 2)) check() }
+    fun check() { parent?.check(); if (cancelled) throw java.io.InterruptedIOException("Transfer cancelled") }
+    fun finalizeTransfer() { check(); if (!state.compareAndSet(0, 2)) check() }
     fun listener() = object : org.apache.commons.net.io.CopyStreamListener {
         override fun bytesTransferred(event: org.apache.commons.net.io.CopyStreamEvent) {
             bytesTransferred(event.totalBytesTransferred, event.bytesTransferred, event.streamSize)
         }
         override fun bytesTransferred(totalBytesTransferred: Long, bytesTransferred: Int, streamSize: Long) {
-            bytes.set(totalBytesTransferred)
+            val previous=bytes.getAndSet(totalBytesTransferred)
+            parent?.bytes?.addAndGet(totalBytesTransferred-previous)
             check()
         }
     }
@@ -241,6 +242,7 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             busy = false
         }
     }
+    var folderProgress by remember { mutableStateOf("") }
     var monitor by remember { mutableStateOf<TransferMonitor?>(null) }
     DisposableEffect(Unit) { onDispose { monitor?.cancel() } }
     val queue = remember { mutableStateListOf<QueueItem>() }
@@ -266,13 +268,17 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
           while (queue.isNotEmpty() && !stopQueue) {
             val item = queue.removeAt(0)
             val (entry, upload) = item
-            val task = TransferMonitor(entry.name, entry.size, upload)
+            val task = TransferMonitor(entry.name, if(entry.directory) -1 else entry.size, upload)
             monitor = task
             status = if (upload) "Uploading..." else "Downloading..."
             val result = withContext(Dispatchers.IO) { runCatching {
                 val (source, target) = endpoints()
                 val resolver = context.contentResolver
-                if (upload) {
+                if(entry.directory) {
+                    FolderTransfer.transfer(resolver,root,folder,source,target,port,path,entry,upload,task) { done,total,bytes,size ->
+                        folderProgress = "$done / $total entries • "+BrowserPresentation.size(bytes)+" / "+BrowserPresentation.size(size)
+                    }
+                } else if (upload) {
                     val uri = DocumentsContract.buildDocumentUriUsingTree(root, entry.id)
                     resolver.openInputStream(uri)?.use { FtpBrowser.upload(source, target, port, path, entry.name, it, task) } ?: error("Cannot open source")
                 } else {
@@ -296,6 +302,7 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
                 }
             } }
             monitor = null
+            folderProgress = ""
             results.add(QueueResult(item, result.isSuccess, if (result.isSuccess) "Completed" else if (task.cancelled) "Cancelled" else result.exceptionOrNull()?.message ?: "Failed"))
             if (task.cancelled) stopQueue = true
           }
@@ -343,7 +350,7 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             Text("FTP Manager",style=MaterialTheme.typography.titleLarge,modifier=Modifier.weight(1f))
             OutlinedButton(onClick={showQueue=true}) { Text("Queue (${queue.size})") }
         }
-        monitor?.let { Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(8.dp)) { TransferMonitorPanel(it) } } }
+        monitor?.let { Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(8.dp)) { TransferMonitorPanel(it); if(folderProgress.isNotBlank()) Text(folderProgress) } } }
         Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
             FilterChip(selected=multi,onClick={if(!busy && queue.isEmpty()) multi=!multi},label={Text("Multi-select")},enabled=!busy && queue.isEmpty())
             Spacer(Modifier.weight(1f))
@@ -361,7 +368,7 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
             items(localVisible) { entry ->
                 Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
-                    Checkbox(checked=QueueItem(entry,true) in queue,onCheckedChange={enqueue(entry,true)},enabled=!entry.directory && !busy && active && loadedPath==remotePath)
+                    Checkbox(checked=QueueItem(entry,true) in queue,onCheckedChange={enqueue(entry,true)},enabled=!busy && active && loadedPath==remotePath)
                     TextButton(modifier=Modifier.weight(1f),onClick={if(entry.directory) localPath=localPath+entry.id else if(multi || queue.isNotEmpty()) enqueue(entry,true) else pending=entry to true},enabled=!busy && (if(entry.directory) queue.isEmpty() && results.isEmpty() else active && loadedPath==remotePath)) {
                         Text(BrowserPresentation.label(entry,false),modifier=Modifier.fillMaxWidth(),maxLines=2,overflow=TextOverflow.Ellipsis)
                     }
@@ -386,7 +393,7 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
             items(remoteVisible) { entry ->
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Checkbox(checked=QueueItem(entry,false) in queue,onCheckedChange={enqueue(entry,false)},enabled=!entry.directory && !busy && tree!=null && loadedPath==remotePath)
+                Checkbox(checked=QueueItem(entry,false) in queue,onCheckedChange={enqueue(entry,false)},enabled=!busy && tree!=null && loadedPath==remotePath)
                 TextButton(modifier = Modifier.weight(1f), onClick = { if (entry.directory) load(FtpBrowser.childPath(remotePath, entry.name)) else if (multi || queue.isNotEmpty()) enqueue(entry, false) else pending = entry to false }, enabled = !busy && (if (entry.directory) queue.isEmpty() && results.isEmpty() else tree != null && loadedPath == remotePath)) { Text(BrowserPresentation.label(entry, false),modifier=Modifier.fillMaxWidth(),maxLines=2,overflow=TextOverflow.Ellipsis) }
                 var menu by remember(entry) { mutableStateOf(false) }
                 Box {
@@ -438,10 +445,10 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             }
             if (busy && monitor != null) OutlinedButton(onClick = { stopQueue = true; monitor?.cancel() }) { Text("Stop batch") }
             results.filter { !it.success }.forEach { failure ->
-                Text(failure.item.entry.name + ": " + failure.message)
+                Text(failure.item.entry.name + ": " + failure.message + if(failure.item.entry.directory) " • Partial folder may remain; inspect destination before retrying." else "")
             }
-            if (!busy && results.any { !it.success }) OutlinedButton(onClick = {
-                results.filter { !it.success }.forEach { if (it.item !in queue) queue.add(it.item) }
+            if (!busy && results.any { !it.success && !it.item.entry.directory }) OutlinedButton(onClick = {
+                results.filter { !it.success && !it.item.entry.directory }.forEach { if (it.item !in queue) queue.add(it.item) }
                 results.clear()
             }) { Text("Retry failed files") }
             if (!busy && (queue.isNotEmpty() || results.isNotEmpty())) TextButton(onClick = { queue.clear(); results.clear(); batchTotal = 0 }) { Text("Clear queue and history") }
