@@ -78,7 +78,7 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("SwitchNest", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
             Text("Android Edition • ${BuildConfig.VERSION_NAME}")
-            Text("Phase 2B.14 • ${BuildConfig.GIT_COMMIT}")
+            Text("Phase 2B.15 • ${BuildConfig.GIT_COMMIT}")
             Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp)) { Text("Connection status"); Text(hotspot.message) } }
             OutlinedCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -94,6 +94,7 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
                         OutlinedButton(onClick = checkNetwork, enabled = !checking) { Text("DNS / network diagnostics") }
                         OutlinedButton(onClick = discover, enabled = !checking) { Text("Find My Switch IP") }
                         Text("Start the FTP server on your Switch 2 first.")
+                        Text("Direct-IP test: connect the console to this hotspot, note any internet-check error, then check whether FTP remains reachable. No DNS override or internet forwarding is required for local FTP itself.")
                         OutlinedTextField(value = ip, onValueChange = { ip = it }, label = { Text("Switch 2 IPv4 address") }, singleLine = true)
                         OutlinedButton(onClick = { checkFtp(ip) }, enabled = !checking) { Text("Check Switch FTP") }
                         Text(diagnostics)
@@ -102,7 +103,7 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
                         OutlinedButton(onClick = { startDns(dnsIp) }) { Text("Start local DNS") }
                         OutlinedButton(onClick = stopDns) { Text("Stop local DNS") }
                         Text(dnsStatus)
-                        Text("Custom DNS is optional; Android controls hotspot DHCP and system DNS.")
+                        Text("Experimental DNS: Android controls hotspot DHCP and system DNS. Port 53 was denied on the tested Xperia; leave custom DNS stopped for direct-IP testing.")
                         OutlinedButton(onClick = startHttp) { Text("Start local HTTP test") }
                         OutlinedButton(onClick = stopHttp) { Text("Stop local HTTP test") }
                         Text(httpStatus)
