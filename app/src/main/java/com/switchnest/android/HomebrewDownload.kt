@@ -92,6 +92,8 @@ object HomebrewDownload {
     }
     fun extract(zip: File, output: File, progress: DownloadProgress): Int {
         val seen = HashSet<String>()
+        val casing = HashMap<String,String>()
+        java.util.zip.ZipFile(zip).use { archive -> check(archive.size() in 1..4096) { "Invalid archive entry count" } }
         var total = 0L
         var files = 0
         var entries = 0
@@ -102,9 +104,16 @@ object HomebrewDownload {
                 check(++entries <= 4096) { "Too many archive entries" }
                 val name = if (entry.isDirectory) entry.name.removeSuffix("/") else entry.name
                 check(safePath(name) && seen.add(name.lowercase(java.util.Locale.ROOT))) { "Unsafe or duplicate archive path" }
+                val parts = name.split('/')
+                for (i in parts.indices) {
+                    val prefix = parts.take(i + 1).joinToString("/")
+                    val previous = casing.putIfAbsent(prefix.lowercase(java.util.Locale.ROOT), prefix)
+                    check(previous == null || previous == prefix) { "Case-conflicting archive paths" }
+                }
                 val target = File(output, name)
                 check(target.canonicalPath.startsWith(output.canonicalPath + File.separator))
                 if (entry.isDirectory) {
+                    check(input.read() == -1) { "Directory entry contains data" }
                     check(target.isDirectory || target.mkdirs())
                 } else {
                     check(target.parentFile!!.isDirectory || target.parentFile!!.mkdirs())
