@@ -66,7 +66,7 @@ class HotspotService : Service() {
     private val refreshHttp = object : Runnable {
         override fun run() {
             val test = http ?: return
-            httpStatus = "Open http://$hotspotIp:8080/ on connected client. Responses written: ${test.requests.get()}\nLast client: ${test.lastClient}\nReceived: ${test.received.get()} bytes; sent: ${test.sent.get()} bytes\nLast HTTP error: ${test.lastError}"
+            httpStatus = "Open http://$hotspotIp:${test.port}/ on connected client. ${if (test.port == 80) "Standard HTTP port available" else "Port 80 unavailable; diagnostic fallback only"}\nResponses written: ${test.requests.get()}\nLast client: ${test.lastClient}\nReceived: ${test.received.get()} bytes; sent: ${test.sent.get()} bytes\nLast HTTP error: ${test.lastError}"
             ticker.postDelayed(this, 1000)
         }
     }
@@ -83,8 +83,7 @@ class HotspotService : Service() {
             val address = candidates().singleOrNull()?.address ?: error("Unique hotspot address unavailable")
             hotspotIp = address.hostAddress.orEmpty()
             if (diagnostics.startsWith("Unique hotspot IPv4")) diagnostics = "Hotspot IPv4 detected: $hotspotIp"
-            val test = LocalHttpTest(address)
-            test.start()
+            val test = try { LocalHttpTest(address, 80).apply { start() } } catch (e: Exception) { LocalHttpTest(address, 8080).apply { start() } }
             http = test
             refreshHttp.run()
         } catch (e: Exception) { httpStatus = "HTTP test unavailable: ${e.message}" }
