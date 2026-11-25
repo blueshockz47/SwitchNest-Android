@@ -46,6 +46,7 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
     val receiptStore = remember { InstalledHomebrew(context) }
     var receipts by remember { mutableStateOf(runCatching { receiptStore.records() }.getOrDefault(emptyList())) }
     var stagedIdentity by remember { mutableStateOf<Triple<String,String,String>?>(null) }
+    var confirmRemoval by remember { mutableStateOf<InstallReceipt?>(null) }
     var showInstalled by remember { mutableStateOf(false) }
     var receiptBusy by remember { mutableStateOf(false) }
     var receiptStatus by remember { mutableStateOf("") }
@@ -116,7 +117,7 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
             val result = withContext(Dispatchers.IO) { runCatching {
                 val files = HomebrewInstall.plan(item.directory).map { InstalledFile(it.second,it.first.length(),HomebrewBackup.hash(it.first)) }
                 val next = InstallReceipt(identity.first,identity.second,identity.third,"$targetIp:$port",System.currentTimeMillis(),files)
-                if (update) HomebrewUpdate.update(java.io.File(context.filesDir,"homebrew-backups"),item.directory,requireNotNull(previous),next,sourceIp,targetIp,port,task,{ currentConnection == token }) { receiptStore.add(next) }
+                if (update) HomebrewUpdate.update(java.io.File(context.filesDir,"homebrew-backups"),item.directory,requireNotNull(previous).also { check(!it.removed) { "Installation was removed" } },next,sourceIp,targetIp,port,task,{ currentConnection == token }) { receiptStore.add(next) }
                 else {
                     val count = HomebrewInstall.install(item.directory, sourceIp, targetIp, port, task) { currentConnection == token }
                     receiptStore.add(next)
@@ -182,7 +183,22 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
     var message by remember { mutableStateOf("") }
     val entries = (HomebrewCatalog.starter + custom).distinctBy { it.repository.lowercase(java.util.Locale.ROOT) }
     val visible = HomebrewCatalog.filter(entries, query, category)
-    if (showInstalled) AlertDialog(onDismissRequest = { if (!receiptBusy) showInstalled = false }, title = { Text("Installation history") }, text = {
+    confirmRemoval?.let { record ->
+        AlertDialog(onDismissRequest = { confirmRemoval = null }, title = { Text("Remove recorded NRO files?") }, text = { Text("Close homebrew first and confirm the correct console. Verified NRO files will be renamed, not permanently deleted. Configurations and saves are left untouched. " + HomebrewUninstall.candidates(record).joinToString("\n") { it.path }) }, confirmButton = { TextButton(enabled = active && !receiptBusy,onClick = {
+            confirmRemoval = null
+            receiptBusy = true
+            val token = connectionToken
+            scope.launch {
+                receiptStatus = withContext(Dispatchers.IO) { runCatching {
+                    check(receiptStore.records().lastOrNull { it.repo.equals(record.repo,true) && it.target == record.target } == record && !record.removed) { "Installation record changed" }
+                    HomebrewUninstall.remove(java.io.File(context.filesDir,"homebrew-backups"),record,sourceIp,targetIp,port,{ currentConnection == token }) { receiptStore.add(record.copy(time=System.currentTimeMillis(),removed=true)) }
+                }.getOrElse { it.message ?: "Uninstall failed" } }
+                receipts = runCatching { receiptStore.records() }.getOrDefault(receipts)
+                receiptBusy = false
+            }
+        }) { Text("Remove") } }, dismissButton = { TextButton(onClick = { confirmRemoval = null }) { Text("Cancel") } })
+    }
+    if (showInstalled && confirmRemoval == null) AlertDialog(onDismissRequest = { if (!receiptBusy) showInstalled = false }, title = { Text("Installation history") }, text = {
         Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
             Text("Records are local to this phone; they do not identify the console.")
             if (receiptBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -190,7 +206,8 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
             if (receipts.isEmpty()) Text("No recorded installations")
             receipts.asReversed().forEach { record ->
                 HorizontalDivider()
-                Text(record.repo + " • " + record.tag)
+                Text(record.repo + " • " + record.tag + if (record.removed) " • Removed" else "")
+                if (!record.removed && receipts.lastOrNull { it.repo.equals(record.repo,true) && it.target == record.target } == record && HomebrewUninstall.candidates(record).isNotEmpty()) TextButton(enabled = !receiptBusy && active && record.target == "$targetIp:$port",onClick = { confirmRemoval = record }) { Text("Safe uninstall") }
                 Text(record.asset + " • " + record.files.size + " files")
                 Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(record.time)) + " • " + record.target)
                 TextButton(enabled = !receiptBusy && active && record.target == "$targetIp:$port", onClick = {
@@ -311,7 +328,7 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
                 HorizontalDivider()
                 Text(entry.name, style = MaterialTheme.typography.titleSmall)
                 Text(entry.repository + " • " + entry.category)
-                receipts.lastOrNull { it.repo.equals(entry.repository,true) }?.let { Text("Recorded installation: " + it.tag + " • verify on console") }
+                receipts.lastOrNull { it.repo.equals(entry.repository,true) }?.let { Text(if (it.removed) "Recorded removal: " + it.tag else "Recorded installation: " + it.tag + " • verify on console") }
                 Row {
                     TextButton(onClick = {
                         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/" + entry.repository))) }.onFailure { message = "No browser available" }
