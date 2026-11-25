@@ -30,6 +30,7 @@ data class QueueResult(val item: QueueItem, val success: Boolean, val message: S
 
 class TransferMonitor(val name: String, val total: Long, val upload: Boolean, private val parent: TransferMonitor? = null) {
     val bytes = java.util.concurrent.atomic.AtomicLong(0)
+    val expectedTotal = java.util.concurrent.atomic.AtomicLong(total)
     private val state = java.util.concurrent.atomic.AtomicInteger(0)
     val started = android.os.SystemClock.elapsedRealtime()
     val cancelled: Boolean get() = state.get() == 1
@@ -298,6 +299,12 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
                     try {
                         resolver.openOutputStream(temp, "w")?.use { FtpBrowser.download(source, target, port, path.trimEnd('/') + "/" + entry.name, it, task) } ?: error("Cannot open destination")
                         task.finalizeTransfer()
+                        val collision = resolver.query(children, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { cursor ->
+                            var found=false
+                            while(cursor.moveToNext()) if(cursor.getString(0).equals(entry.name,true)) found=true
+                            found
+                        } ?: error("Cannot verify destination")
+                        check(!collision) { "Destination already exists; overwrite disabled" }
                         check(DocumentsContract.renameDocument(resolver, temp, entry.name) != null) { "Cannot finalize download" }
                         done = true
                     } finally { if (!done) runCatching { DocumentsContract.deleteDocument(resolver, temp) } }
@@ -372,7 +379,7 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
             items(localVisible,key={it.id}) { entry ->
                 Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
-                    Checkbox(modifier=Modifier.semantics { contentDescription = "Select "+(if(entry.directory) "folder " else "file ")+entry.name },checked=QueueItem(entry,true) in queue,onCheckedChange={enqueue(entry,true)},enabled=!busy && active && loadedPath==remotePath)
+                    Checkbox(modifier=Modifier.semantics { contentDescription = "Select "+(if(entry.directory) "folder " else "file ")+entry.name },checked=QueueItem(entry,true) in queue,onCheckedChange={enqueue(entry,true)},enabled=!busy && active && tree!=null && loadedPath==remotePath)
                     TextButton(modifier=Modifier.weight(1f),onClick={if(entry.directory) localPath=localPath+entry.id else if(multi || queue.isNotEmpty()) enqueue(entry,true) else pending=entry to true},enabled=!busy && (if(entry.directory) queue.isEmpty() && results.isEmpty() else active && loadedPath==remotePath)) {
                         Text(BrowserPresentation.label(entry,false),modifier=Modifier.fillMaxWidth(),maxLines=2,overflow=TextOverflow.Ellipsis)
                     }
@@ -397,7 +404,7 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
             items(remoteVisible,key={it.name}) { entry ->
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Checkbox(modifier=Modifier.semantics { contentDescription = "Select "+(if(entry.directory) "folder " else "file ")+entry.name },checked=QueueItem(entry,false) in queue,onCheckedChange={enqueue(entry,false)},enabled=!busy && tree!=null && loadedPath==remotePath)
+                Checkbox(modifier=Modifier.semantics { contentDescription = "Select "+(if(entry.directory) "folder " else "file ")+entry.name },checked=QueueItem(entry,false) in queue,onCheckedChange={enqueue(entry,false)},enabled=!busy && active && tree!=null && loadedPath==remotePath)
                 TextButton(modifier = Modifier.weight(1f), onClick = { if (entry.directory) load(FtpBrowser.childPath(remotePath, entry.name)) else if (multi || queue.isNotEmpty()) enqueue(entry, false) else pending = entry to false }, enabled = !busy && (if (entry.directory) queue.isEmpty() && results.isEmpty() else tree != null && loadedPath == remotePath)) { Text(BrowserPresentation.label(entry, false),modifier=Modifier.fillMaxWidth(),maxLines=2,overflow=TextOverflow.Ellipsis) }
                 var menu by remember(entry) { mutableStateOf(false) }
                 Box {
@@ -470,12 +477,14 @@ private object NetworkInterfaceLookup {
 @Composable
 private fun TransferMonitorPanel(task: TransferMonitor) {
     var bytes by remember(task) { mutableLongStateOf(0L) }
+    var total by remember(task) { mutableLongStateOf(task.expectedTotal.get()) }
     var speed by remember(task) { mutableDoubleStateOf(0.0) }
     var cancelling by remember(task) { mutableStateOf(false) }
     var canCancel by remember(task) { mutableStateOf(true) }
     LaunchedEffect(task) {
         while (true) {
             bytes = task.bytes.get()
+            total = task.expectedTotal.get()
             speed = bytes * 1000.0 / (android.os.SystemClock.elapsedRealtime() - task.started).coerceAtLeast(1L)
             canCancel = task.cancellable
             kotlinx.coroutines.delay(250)
@@ -483,16 +492,16 @@ private fun TransferMonitorPanel(task: TransferMonitor) {
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text((if (task.upload) "Uploading: " else "Downloading: ") + task.name)
-        if (task.total > 0) {
-            val fraction = (bytes.toDouble() / task.total).coerceIn(0.0, 1.0)
+        if (total > 0) {
+            val fraction = (bytes.toDouble() / total).coerceIn(0.0, 1.0)
             LinearProgressIndicator(progress = { fraction.toFloat() }, modifier = Modifier.fillMaxWidth())
-            Text("${(fraction * 100).toInt()}% • ${BrowserPresentation.size(bytes)} / ${BrowserPresentation.size(task.total)}")
+            Text("${(fraction * 100).toInt()}% • ${BrowserPresentation.size(bytes)} / ${BrowserPresentation.size(total)}")
         } else {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             Text(BrowserPresentation.size(bytes)+" transferred")
         }
         Text(String.format(java.util.Locale.US, "%.2f MiB/s (average)", speed / 1048576.0))
-        if (task.total > bytes && speed > 0) Text("ETA: ${((task.total - bytes) / speed).toLong()} s")
+        if (total > bytes && speed > 0) Text("ETA: ${((total - bytes) / speed).toLong()} s")
         OutlinedButton(onClick = { task.cancel(); cancelling = task.cancelled }, enabled = canCancel && !cancelling) { Text(if (cancelling) "Cancelling..." else if (!canCancel) "Finalizing..." else "Cancel transfer") }
     }
 }
