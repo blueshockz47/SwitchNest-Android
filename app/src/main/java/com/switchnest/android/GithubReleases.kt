@@ -4,7 +4,7 @@ import org.json.JSONObject
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 
-data class ReleaseAsset(val name: String, val size: Long, val url: String)
+data class ReleaseAsset(val name: String, val size: Long, val url: String, val digest: String = "")
 data class HomebrewRelease(val tag: String, val published: String, val notes: String, val assets: List<ReleaseAsset>, val prerelease: Boolean = false)
 object GithubReleases {
     private data class Cached(val release: HomebrewRelease, val time: Long)
@@ -72,7 +72,7 @@ object GithubReleases {
             val url = asset.optString("browser_download_url")
             val uri = runCatching { java.net.URI(url) }.getOrNull()
             if ((name.endsWith(".nro", true) || name.endsWith(".zip", true)) && uri?.scheme == "https" && uri.host == "github.com" && uri.userInfo == null && uri.port == -1 && uri.path.contains("/releases/download/")) {
-                assets.add(ReleaseAsset(name, asset.optLong("size", -1), url))
+                assets.add(ReleaseAsset(name, asset.optLong("size", -1), url, asset.optString("digest").takeUnless { it == "null" }.orEmpty()))
             }
         }
         return HomebrewRelease(json.getString("tag_name"), json.optString("published_at"), json.optString("body").take(20000), assets, json.optBoolean("prerelease"))
