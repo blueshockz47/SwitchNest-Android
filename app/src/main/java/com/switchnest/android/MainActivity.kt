@@ -107,7 +107,7 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=16.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Hotspot configuration", style = MaterialTheme.typography.titleMedium)
+                    Text("Offline Hotspot", style = MaterialTheme.typography.titleMedium)
                     val statusColor = when(hotspot.state) {
                         HotspotState.ACTIVE -> MaterialTheme.colorScheme.primary
                         HotspotState.ERROR -> MaterialTheme.colorScheme.error
@@ -118,6 +118,19 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
                     Text(hotspot.message)
                     Text(hotspotIp.ifEmpty { "Gateway not detected" }, style = MaterialTheme.typography.headlineMedium)
                     Text(if (direct) "Wi-Fi Direct" else "AndroidShare", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Nintendo Switch 2", style = MaterialTheme.typography.titleLarge)
+                    Text("FTP endpoint", style = MaterialTheme.typography.labelLarge)
+                    Text(if (ip.isBlank()) "Not discovered" else "$ip:$port", style = MaterialTheme.typography.titleMedium)
+                    Button(onClick = discover, enabled = hotspot.state == HotspotState.ACTIVE && !checking, modifier = Modifier.fillMaxWidth()) { Text("Find My Switch IP") }
+                    Text("Start the FTP server on your Switch 2 first.", style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { tab = 1 },modifier = Modifier.weight(1f)) { Text("FTP Manager") }
+                        OutlinedButton(onClick = { tab = 2 },modifier = Modifier.weight(1f)) { Text("Homebrew") }
+                    }
                 }
             }
             OutlinedCard(Modifier.fillMaxWidth()) {
@@ -143,8 +156,6 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
                     Text("Hotspot runs in a foreground service while active.")
                     if (hotspot.state == HotspotState.ACTIVE) {
                         OutlinedButton(onClick = checkNetwork, enabled = !checking) { Text("DNS / network diagnostics") }
-                        OutlinedButton(onClick = discover, enabled = !checking) { Text("Find My Switch IP") }
-                        Text("Start the FTP server on your Switch 2 first.")
                         Text("FTP discovery checks ports 1337 and 5000.")
                         OutlinedTextField(value = ip, onValueChange = { ip = it }, label = { Text("Switch 2 IPv4 address") }, singleLine = true)
                         OutlinedTextField(value = port, onValueChange = { port = it }, label = { Text("FTP port") }, singleLine = true)
@@ -162,10 +173,6 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
                 }
             }
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { tab = 1 },modifier = Modifier.weight(1f)) { Text("FTP Manager") }
-                            OutlinedButton(onClick = { tab = 2 },modifier = Modifier.weight(1f)) { Text("Homebrew") }
-                        }
                     }
                 }
                 RetainedPage(tab == 1) {
