@@ -62,23 +62,23 @@ class MainActivity : ComponentActivity() {
         setContent {
             val service = HotspotService.instance
             MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF65E5AE), background = Color(0xFF10151E), surface = Color(0xFF1A2430))) {
-                Dashboard(service?.ui ?: if (error.isEmpty()) HotspotUi() else HotspotUi(HotspotState.ERROR, message = error), ::requestHotspot, ::stopHotspot, service?.diagnostics ?: "Not checked", service?.checking ?: false, { service?.checkNetwork() }, { service?.checkFtp(it) }, service?.dnsStatus ?: "DNS stopped", { service?.startDns(it) }, { service?.stopDns() }, service?.detectedIp.orEmpty(), service?.hotspotIp.orEmpty(), { service?.discoverSwitch() }, { service?.detectHotspotIp() }, service?.httpStatus ?: "Local HTTP test stopped", { service?.startHttp() }, { service?.stopHttp() })
+                Dashboard(service?.ui ?: if (error.isEmpty()) HotspotUi() else HotspotUi(HotspotState.ERROR, message = error), ::requestHotspot, ::stopHotspot, service?.diagnostics ?: "Not checked", service?.checking ?: false, { service?.checkNetwork() }, { ip, port -> service?.checkFtp(ip, port) }, service?.dnsStatus ?: "DNS stopped", { service?.startDns(it) }, { service?.stopDns() }, service?.detectedIp.orEmpty(), service?.hotspotIp.orEmpty(), { service?.discoverSwitch() }, { service?.detectHotspotIp() }, service?.httpStatus ?: "Local HTTP test stopped", { service?.startHttp() }, { service?.stopHttp() })
             }
         }
     }
 }
 @Composable
-fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnostics: String, checking: Boolean, checkNetwork: () -> Unit, checkFtp: (String) -> Unit, dnsStatus: String, startDns: (String) -> Unit, stopDns: () -> Unit, detectedIp: String, hotspotIp: String, discover: () -> Unit, detectHotspot: () -> Unit, httpStatus: String, startHttp: () -> Unit, stopHttp: () -> Unit) {
+fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnostics: String, checking: Boolean, checkNetwork: () -> Unit, checkFtp: (String, Int) -> Unit, dnsStatus: String, startDns: (String) -> Unit, stopDns: () -> Unit, detectedIp: String, hotspotIp: String, discover: () -> Unit, detectHotspot: () -> Unit, httpStatus: String, startHttp: () -> Unit, stopHttp: () -> Unit) {
     var ip by remember { mutableStateOf("") }
-    var dnsIp by remember { mutableStateOf("") }
+    var port by remember { mutableStateOf("1337") }
+    val context = LocalContext.current
     LaunchedEffect(detectedIp) { if (detectedIp.isNotEmpty()) ip = detectedIp }
-    LaunchedEffect(hotspotIp) { if (hotspotIp.isNotEmpty()) dnsIp = hotspotIp }
-    LaunchedEffect(hotspot.state) { if (hotspot.state == HotspotState.ACTIVE) detectHotspot() else { ip = ""; dnsIp = "" } }
+    LaunchedEffect(hotspot.state) { if (hotspot.state == HotspotState.ACTIVE) detectHotspot() else { ip = "" } }
     Scaffold { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("SwitchNest", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
             Text("Android Edition • ${BuildConfig.VERSION_NAME}")
-            Text("Phase 2B.17 • ${BuildConfig.GIT_COMMIT}")
+            Text("Phase 2B.18 • ${BuildConfig.GIT_COMMIT}")
             Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp)) { Text("Connection status"); Text(hotspot.message) } }
             OutlinedCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -94,18 +94,16 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
                         OutlinedButton(onClick = checkNetwork, enabled = !checking) { Text("DNS / network diagnostics") }
                         OutlinedButton(onClick = discover, enabled = !checking) { Text("Find My Switch IP") }
                         Text("Start the FTP server on your Switch 2 first.")
-                        Text("Direct-IP test: connect the console to this hotspot, note any internet-check error, then check whether FTP remains reachable. No DNS override or internet forwarding is required for local FTP itself.")
+                        Text("FTP discovery checks ports 1337 and 5000.")
                         OutlinedTextField(value = ip, onValueChange = { ip = it }, label = { Text("Switch 2 IPv4 address") }, singleLine = true)
-                        OutlinedButton(onClick = { checkFtp(ip) }, enabled = !checking) { Text("Check Switch FTP") }
+                        OutlinedTextField(value = port, onValueChange = { port = it }, label = { Text("FTP port") }, singleLine = true)
+                        OutlinedButton(onClick = { checkFtp(ip, port.toIntOrNull() ?: 0) }, enabled = !checking) { Text("Check Switch FTP") }
                         Text(diagnostics)
                         OutlinedButton(onClick = detectHotspot) { Text("Detect hotspot IPv4") }
-                        OutlinedTextField(value = dnsIp, onValueChange = { dnsIp = it }, label = { Text("Phone hotspot IPv4") }, singleLine = true)
-                        OutlinedButton(onClick = { startDns(dnsIp) }) { Text("Start local DNS") }
-                        OutlinedButton(onClick = stopDns) { Text("Stop local DNS") }
-                        Text(dnsStatus)
-                        Text("Experimental DNS: Android controls hotspot DHCP and system DNS. Port 53 was denied on the tested Xperia; leave custom DNS stopped for direct-IP testing.")
-                        OutlinedButton(onClick = startHttp) { Text("Start compatibility HTTP") }
-                        OutlinedButton(onClick = stopHttp) { Text("Stop local HTTP test") }
+                        Text("Switch 2 connection settings", style = MaterialTheme.typography.titleMedium)
+                        Text("IP and DNS: Automatic\\nProxy: On\\nServer: $hotspotIp\\nPort: 8080\\nAuthentication: Off")
+                        OutlinedButton(onClick = { context.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("Proxy IP", hotspotIp)) }, enabled = hotspotIp.isNotEmpty()) { Text("Copy proxy IP") }
+                        OutlinedButton(onClick = startHttp) { Text("Restart compatibility responder") }
                         Text(httpStatus)
                     }
 
