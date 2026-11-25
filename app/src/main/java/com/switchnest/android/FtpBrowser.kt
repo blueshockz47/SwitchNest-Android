@@ -41,6 +41,25 @@ class TransferMonitor(val name: String, val total: Long, val upload: Boolean) {
     }
 }
 
+object BrowserPresentation {
+    fun entries(items: List<BrowserEntry>, query: String, bySize: Boolean): List<BrowserEntry> {
+        val filtered = items.filter { it.name.contains(query.trim(), ignoreCase = true) }
+        val order = compareBy<BrowserEntry> { !it.directory }
+        return filtered.sortedWith(if (bySize) order.thenByDescending { it.size }.thenBy { it.name.lowercase(java.util.Locale.ROOT) } else order.thenBy { it.name.lowercase(java.util.Locale.ROOT) })
+    }
+    fun size(bytes: Long): String {
+        if (bytes < 0) return "Unknown size"
+        if (bytes < 1024) return "$bytes B"
+        val units = listOf("KiB", "MiB", "GiB", "TiB", "PiB", "EiB")
+        var value = bytes / 1024.0
+        var index = 0
+        while (value >= 1024 && index < units.lastIndex) { value /= 1024; index++ }
+        return String.format(java.util.Locale.US, "%.1f %s", value, units[index])
+    }
+    fun label(entry: BrowserEntry, selected: Boolean): String =
+        (if (selected) "✓ " else "") + (if (entry.directory) "📁 " else "📄 ") + entry.name + (if (entry.directory) "" else " • " + size(entry.size))
+}
+
 object FtpBrowser {
     fun validName(name: String) = name.isNotBlank() && name !in listOf(".", "..") && name.none { it == '/' || it == '\\' || it.isISOControl() }
     fun mutate(source: InetAddress, target: InetAddress, port: Int, path: String, operation: String, entry: BrowserEntry?, name: String) = session(source, target, port) { client ->
@@ -70,6 +89,8 @@ object FtpBrowser {
     private fun <T> session(source: InetAddress, target: InetAddress, port: Int, action: (FTPClient) -> T): T {
         require(source.isSiteLocalAddress && target.isSiteLocalAddress && port in 1..65535)
         val client = FTPClient()
+        client.bufferSize = 65536
+        client.setPassiveLocalIPAddress(source)
         client.connectTimeout = 4000
         client.defaultTimeout = 5000
         client.setDataTimeout(java.time.Duration.ofSeconds(8))
@@ -88,7 +109,7 @@ object FtpBrowser {
     fun list(source: InetAddress, target: InetAddress, port: Int, path: String): List<BrowserEntry> = session(source, target, port) { client ->
             val files = client.listFiles(path)
             check(client.replyCode in 200..299) { "Directory listing failed: ${client.replyCode}" }
-            files.filter { it.name != "." && it.name != ".." && '/' !in it.name && '\r' !in it.name && '\n' !in it.name }
+            files.filter { validName(it.name) && (it.isDirectory || it.isFile) }
                 .map { BrowserEntry(it.name, it.isDirectory, it.size) }
                 .sortedWith(compareBy<BrowserEntry> { !it.directory }.thenBy { it.name.lowercase() })
     }
@@ -102,8 +123,8 @@ object FtpBrowser {
             check(files.none { it.name.equals(name, ignoreCase = true) }) { "Destination already exists; overwrite disabled" }
         }
         monitor.check()
-        client.setCopyStreamListener(monitor.listener())
         ensureAbsent()
+        client.setCopyStreamListener(monitor.listener())
         var completed = false
         try {
             check(client.storeFile(temp, input)) { "Upload failed" }
@@ -132,6 +153,13 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
     var tree by remember { mutableStateOf<Uri?>(null) }
     var localPath by remember { mutableStateOf(emptyList<String>()) }
     var local by remember { mutableStateOf(emptyList<BrowserEntry>()) }
+    var localQuery by remember { mutableStateOf("") }
+    var remoteQuery by remember { mutableStateOf("") }
+    var bySize by remember { mutableStateOf(false) }
+    var localLimit by remember(localPath, localQuery, bySize) { mutableIntStateOf(50) }
+    var remoteLimit by remember(remotePath, remoteQuery, bySize) { mutableIntStateOf(50) }
+    val localVisible = remember(local, localQuery, bySize) { BrowserPresentation.entries(local, localQuery, bySize) }
+    val remoteVisible = remember(remote, remoteQuery, bySize) { BrowserPresentation.entries(remote, remoteQuery, bySize) }
     var localStatus by remember { mutableStateOf("Choose a phone folder") }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) { tree = uri; localPath = listOf(DocumentsContract.getTreeDocumentId(uri)) }
@@ -317,16 +345,23 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
                 results.clear()
             }) { Text("Retry failed files") }
             if (!busy && (queue.isNotEmpty() || results.isNotEmpty())) TextButton(onClick = { queue.clear(); results.clear(); batchTotal = 0 }) { Text("Clear queue and history") }
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text("Sort by: " + if (bySize) "Size" else "Name", Modifier.weight(1f))
+                TextButton(onClick = { bySize = !bySize }) { Text("Change") }
+            }
             Text("Phone files")
+            OutlinedTextField(value = localQuery, onValueChange = { localQuery = it }, label = { Text("Search phone files") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedButton(onClick = { picker.launch(null) }, enabled = !busy && queue.isEmpty() && results.isEmpty()) { Text("Choose folder") }
             OutlinedButton(onClick = { localPath = localPath.dropLast(1) }, enabled = localPath.size > 1 && !busy && queue.isEmpty() && results.isEmpty()) { Text("Parent folder") }
             Text(localStatus)
-            local.take(200).forEach { entry ->
-                TextButton(onClick = { if (entry.directory) localPath = localPath + entry.id else if (multi) enqueue(entry, true) else pending = entry to true }, enabled = !busy && (if (entry.directory) queue.isEmpty() && results.isEmpty() else active && loadedPath == remotePath && (multi || queue.isEmpty()))) { Text((if (QueueItem(entry, true) in queue) "✓ " else "") + (if (entry.directory) "Folder: " else "File: ") + entry.name) }
+            localVisible.take(localLimit).forEach { entry ->
+                TextButton(onClick = { if (entry.directory) localPath = localPath + entry.id else if (multi) enqueue(entry, true) else pending = entry to true }, enabled = !busy && (if (entry.directory) queue.isEmpty() && results.isEmpty() else active && loadedPath == remotePath && (multi || queue.isEmpty()))) { Text(BrowserPresentation.label(entry, QueueItem(entry, true) in queue)) }
             }
-            if (local.size > 200) Text("Showing first 200 entries")
+            Text("Showing ${minOf(localLimit, localVisible.size)} of ${localVisible.size}")
+            if (localVisible.size > localLimit) TextButton(onClick = { localLimit += 50 }) { Text("Show more") }
             HorizontalDivider()
             Text("Switch 2 files")
+            OutlinedTextField(value = remoteQuery, onValueChange = { remoteQuery = it }, label = { Text("Search Switch files") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Text(remotePath)
             Row {
                 OutlinedButton(onClick = { load(remotePath) }, enabled = active && !busy && targetIp.isNotBlank() && sourceIp.isNotBlank()) { Text("Connect / Refresh") }
@@ -334,14 +369,15 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             }
             Text(status)
             OutlinedButton(onClick = { selected = null; newName = ""; operation = "Create folder" }, enabled = active && !busy && loadedPath == remotePath && queue.isEmpty() && results.isEmpty()) { Text("New folder") }
-            remote.take(200).forEach { entry ->
+            remoteVisible.take(remoteLimit).forEach { entry ->
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                TextButton(modifier = Modifier.weight(1f), onClick = { if (entry.directory) load(remotePath.trimEnd('/') + "/" + entry.name + "/") else if (multi) enqueue(entry, false) else pending = entry to false }, enabled = !busy && (if (entry.directory) queue.isEmpty() && results.isEmpty() else tree != null && loadedPath == remotePath && (multi || queue.isEmpty()))) { Text((if (entry.directory) "Folder: " else "File: ") + entry.name) }
+                TextButton(modifier = Modifier.weight(1f), onClick = { if (entry.directory) load(remotePath.trimEnd('/') + "/" + entry.name + "/") else if (multi) enqueue(entry, false) else pending = entry to false }, enabled = !busy && (if (entry.directory) queue.isEmpty() && results.isEmpty() else tree != null && loadedPath == remotePath && (multi || queue.isEmpty()))) { Text(BrowserPresentation.label(entry, QueueItem(entry, false) in queue)) }
                 TextButton(onClick = { selected = entry; newName = entry.name; operation = "Rename" }, enabled = active && !busy && loadedPath == remotePath && queue.isEmpty() && results.isEmpty()) { Text("Rename") }
                 TextButton(onClick = { selected = entry; operation = "Delete" }, enabled = active && !busy && loadedPath == remotePath && queue.isEmpty() && results.isEmpty()) { Text("Delete") }
                 }
             }
-            if (remote.size > 200) Text("Showing first 200 entries")
+            Text("Showing ${minOf(remoteLimit, remoteVisible.size)} of ${remoteVisible.size}")
+            if (remoteVisible.size > remoteLimit) TextButton(onClick = { remoteLimit += 50 }) { Text("Show more") }
         }
     }
 }
@@ -368,7 +404,7 @@ private fun TransferMonitorPanel(task: TransferMonitor) {
         if (task.total > 0) {
             val fraction = (bytes.toDouble() / task.total).coerceIn(0.0, 1.0)
             LinearProgressIndicator(progress = { fraction.toFloat() }, modifier = Modifier.fillMaxWidth())
-            Text("${(fraction * 100).toInt()}% • $bytes / ${task.total} bytes")
+            Text("${(fraction * 100).toInt()}% • ${BrowserPresentation.size(bytes)} / ${BrowserPresentation.size(task.total)}")
         } else {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             Text("$bytes bytes")
