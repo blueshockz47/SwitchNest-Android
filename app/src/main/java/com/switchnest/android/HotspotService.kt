@@ -15,7 +15,8 @@ class HotspotService : Service() {
     }
     private var destroyed = false
     private var before = emptySet<String>()
-    private fun candidates() = HotspotDiscovery.candidates(before)
+    @Volatile private var directInterface: String? = null
+    private fun candidates() = if (direct) directInterface?.let { name -> HotspotDiscovery.interfaces().filter { it.first == name }.map { it.second } }.orEmpty() else HotspotDiscovery.candidates(before)
     private var retries = 0
     private val retry = Runnable { if (!destroyed && ui.state == HotspotState.ERROR) startHotspot() }
     private fun recover(message: String) {
@@ -25,7 +26,7 @@ class HotspotService : Service() {
     }
     var ui by mutableStateOf(HotspotUi())
         private set
-    private var direct = false
+    @Volatile private var direct = false
     private var p2p: WifiP2pManager? = null
     private var channel: WifiP2pManager.Channel? = null
     private var ownsGroup = false
@@ -38,8 +39,11 @@ class HotspotService : Service() {
         ui = HotspotUi(HotspotState.ERROR, message = "Wi-Fi Direct permission unavailable")
     }
     @android.annotation.SuppressLint("MissingPermission")
-    private fun startDirect(token: Int) {
+    private fun startDirect(token: Int, attempt: Int = 0) {
         if (!hasDirectPermission()) { directPermissionError(); return }
+        val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+        if (!wifi.isWifiEnabled) { ui = HotspotUi(HotspotState.ERROR, message = "Enable Wi-Fi on your phone, then retry. Mobile data may remain enabled for client isolation testing."); return }
+        if (!packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_WIFI_DIRECT)) { ui = HotspotUi(HotspotState.ERROR, message = "Wi-Fi Direct unsupported; select AndroidShare"); return }
         val prefs = getSharedPreferences("hotspot", MODE_PRIVATE)
         val name = prefs.getString("ssid", "DIRECT-SN-SwitchNest")!!
         val password = prefs.getString("password", "")!!
@@ -54,7 +58,20 @@ class HotspotService : Service() {
             if (existing != null) { ui = HotspotUi(HotspotState.ERROR, message = "Existing Wi-Fi Direct group; disconnect it first"); return@requestGroupInfo }
             if (!hasDirectPermission()) { directPermissionError(); return@requestGroupInfo }
             try { manager.createGroup(ch, config, object : WifiP2pManager.ActionListener {
-                override fun onFailure(reason: Int) { if (token == generation) ui = HotspotUi(HotspotState.ERROR, message = "Wi-Fi Direct failed: $reason") }
+                override fun onFailure(reason: Int) {
+                    if (token != generation) return
+                    if (reason == WifiP2pManager.BUSY && attempt < 2) {
+                        ui = HotspotUi(HotspotState.STARTING, message = "Wi-Fi Direct busy; retry ${attempt + 1}/2")
+                        ticker.postDelayed({ if (token == generation && !destroyed) startDirect(token, attempt + 1) }, 2000L * (attempt + 1))
+                    } else {
+                        val detail = when (reason) {
+                            WifiP2pManager.BUSY -> "Wi-Fi Direct busy; enable Wi-Fi, disable mobile hotspot and retry"
+                            WifiP2pManager.P2P_UNSUPPORTED -> "Wi-Fi Direct unsupported; select AndroidShare"
+                            else -> "Wi-Fi Direct failed: $reason"
+                        }
+                        ui = HotspotUi(HotspotState.ERROR, message = detail)
+                    }
+                }
                 override fun onSuccess() {
                     if (token != generation) { runCatching { manager.removeGroup(ch, null) }; return }
                     ownsGroup = true
@@ -72,7 +89,8 @@ class HotspotService : Service() {
         try { manager.requestGroupInfo(ch) { group ->
             if (token != generation) return@requestGroupInfo
             if (group != null && group.isGroupOwner) {
-                ui = HotspotUi(HotspotState.ACTIVE, group.networkName.orEmpty(), group.passphrase.orEmpty(), "Experimental Wi-Fi Direct group; isolation unverified")
+                directInterface = group.`interface`
+                ui = HotspotUi(HotspotState.ACTIVE, group.networkName.orEmpty(), group.passphrase.orEmpty(), "Wi-Fi Direct active; client internet isolation unverified")
                 retryDetection(token, 10)
             } else if (remaining > 0) ticker.postDelayed({ pollDirect(token, remaining - 1) }, 500)
             else { stopHotspot(); ui = HotspotUi(HotspotState.ERROR, message = "Wi-Fi Direct group not ready") }
@@ -105,7 +123,7 @@ class HotspotService : Service() {
         if (token != generation || destroyed || ui.state != HotspotState.ACTIVE) return
         detectHotspotIp()
         if (hotspotIp.isNotEmpty() && http == null) startHttp()
-        if (hotspotIp.isEmpty() && remaining > 0) ticker.postDelayed({ retryDetection(token, remaining - 1) }, 750)
+        if ((hotspotIp.isEmpty() || http == null) && remaining > 0) ticker.postDelayed({ retryDetection(token, remaining - 1) }, 750)
     }
     fun detectHotspotIp() {
         hotspotIp = runCatching { candidates().singleOrNull()?.address?.hostAddress.orEmpty() }.getOrDefault("")
@@ -243,7 +261,7 @@ class HotspotService : Service() {
                     val udpBind = runCatching { DatagramSocket(null).use { it.bind(InetSocketAddress(gateway, 53)) } }.fold({ "available" }, { "${it.javaClass.simpleName}: ${it.message}" })
                     "Gateway UDP DNS (RD=0): $udp\nGateway TCP DNS (RD=0): $tcp\nGateway UDP DNS (RD=1): $udpRecursive\nGateway TCP DNS (RD=1): $tcpRecursive\nGateway example.com UDP (RD=0): $normalUdp\nGateway example.com TCP (RD=0): $normalTcp\nGateway UDP 53 bind: $udpBind\nGateway TCP 53 bind: $tcpBind\nNormal-name probe requests no recursion; system behavior is not controlled by app.\nHost-side probe only; client DNS routing unverified."
                 } ?: "Local DNS probes skipped: gateway unconfirmed"
-                "Local-only API requested; client internet isolation requires external test.\nHotspot IPv4: $hotspot\nLocal IPv4 candidates: ${addresses.joinToString().ifEmpty { "none" }}\nUDP 53 loopback bind: ${if (port) "available" else "unavailable"}. Hotspot DNS routing not verified.\n$localDns\nClient test: disable cellular data on the client only; verify local HTTP and external connectivity separately. Console association and FTP must be tested independently of the internet check.\nNintendo check: ctest.p01.ctest.srv.nintendo.net (not queried; console test required). Custom DNS requires port 53; no upstream fallback."
+                "${if (direct) "Wi-Fi Direct group" else "Local-only hotspot API"} active; client internet isolation requires external test.\nHotspot IPv4: $hotspot\nLocal IPv4 candidates: ${addresses.joinToString().ifEmpty { "none" }}\nUDP 53 loopback bind: ${if (port) "available" else "unavailable"}. Hotspot DNS routing not verified.\n$localDns\nClient test: disconnect console, disable client cellular data and VPN/proxy, keep host 5G on, verify local HTTP and direct IPv4/IPv6 external connectivity separately. Failed DNS alone is not proof of isolation. Console association and FTP must be tested independently of the internet check.\nNintendo check: ctest.p01.ctest.srv.nintendo.net (not queried; console test required). Custom DNS requires port 53; no upstream fallback."
             }.getOrElse { "Diagnostics unavailable: ${it.javaClass.simpleName}" }
             ticker.post { if (token == generation && !destroyed) { diagnostics = result; checking = false } }
         }.start()
@@ -309,6 +327,7 @@ class HotspotService : Service() {
         ticker.removeCallbacks(retry)
         stopHttp()
         stopDns()
+        directInterface = null
         detectedIp = ""
         hotspotIp = ""
         checking = false
@@ -329,7 +348,7 @@ class HotspotService : Service() {
         startForeground(1, Notification.Builder(this, "hotspot").setSmallIcon(android.R.drawable.stat_sys_upload).setContentTitle("SwitchNest offline hotspot").setContentText("Local-only hotspot session; open app for status").setContentIntent(open).setOngoing(true).addAction(Notification.Action.Builder(null, "Stop", stop).build()).build())
         instance = this
         retries = 0
-        direct = getSharedPreferences("hotspot", MODE_PRIVATE).getBoolean("direct", false)
+        direct = getSharedPreferences("hotspot", MODE_PRIVATE).getBoolean("direct", true)
         startHotspot()
         return START_NOT_STICKY
     }
