@@ -444,11 +444,11 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
                             group.forEach { entry ->
                                 val key=entry.repository.lowercase(java.util.Locale.ROOT)
                                 val installed=recorded[key].orEmpty()
-                                val seen=CatalogSchedule.prefs(context).getString("seen:"+key,"").orEmpty()
+                                val seen=CatalogSchedule.prefs(context).getString("latest:"+key,"").orEmpty()
                                 Card(Modifier.weight(1f),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerHigh)) {
                                     Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                                         Surface(color=MaterialTheme.colorScheme.secondaryContainer,shape=MaterialTheme.shapes.medium) {
-                                            Text(entry.name.take(2).uppercase(java.util.Locale.ROOT),modifier=Modifier.padding(12.dp),style=MaterialTheme.typography.titleLarge)
+                                            HomebrewArtwork(entry)
                                         }
                                         Text(entry.name,style=MaterialTheme.typography.titleMedium,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                                         Text(entry.category+" • "+entry.source,style=MaterialTheme.typography.labelSmall)
