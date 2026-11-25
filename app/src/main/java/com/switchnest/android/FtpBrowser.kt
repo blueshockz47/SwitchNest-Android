@@ -61,6 +61,7 @@ object BrowserPresentation {
 }
 
 object FtpBrowser {
+    @Synchronized fun <T> exclusive(action: () -> T): T = action()
     fun validName(name: String) = name.isNotBlank() && name !in listOf(".", "..") && name.none { it == '/' || it == '\\' || it.isISOControl() }
     fun mutate(source: InetAddress, target: InetAddress, port: Int, path: String, operation: String, entry: BrowserEntry?, name: String) = session(source, target, port) { client ->
         require(path.startsWith("/") && path.split('/').filter { it.isNotEmpty() }.all(::validName))
@@ -86,7 +87,7 @@ object FtpBrowser {
         check(ok) { "FTP operation rejected: ${client.replyCode}" }
     }
 
-    private fun <T> session(source: InetAddress, target: InetAddress, port: Int, action: (FTPClient) -> T): T {
+    @Synchronized private fun <T> session(source: InetAddress, target: InetAddress, port: Int, action: (FTPClient) -> T): T {
         require(source.isSiteLocalAddress && target.isSiteLocalAddress && port in 1..65535)
         val client = FTPClient()
         client.bufferSize = 65536
@@ -128,6 +129,10 @@ object FtpBrowser {
         var completed = false
         try {
             check(client.storeFile(temp, input)) { "Upload failed" }
+            if (monitor.total >= 0) {
+                val uploaded = client.listFiles(temp)
+                check(client.replyCode in 200..299 && uploaded.size == 1 && uploaded[0].isFile && uploaded[0].size == monitor.total) { "Uploaded size verification failed" }
+            }
             client.setCopyStreamListener(null)
             ensureAbsent()
             monitor.finalizeTransfer()
