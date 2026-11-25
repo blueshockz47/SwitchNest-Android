@@ -6,7 +6,7 @@ plugins {
 android {
  namespace = "com.switchnest.android"
  compileSdk = 35
- defaultConfig { applicationId = "com.switchnest.android"; minSdk = 29; targetSdk = 35; versionCode = 217; versionName = "0.2.17-alpha"; buildConfigField("String", "GIT_COMMIT", "\"${System.getenv("GITHUB_SHA")?.take(7) ?: "local"}\"") }
+ defaultConfig { applicationId = "com.switchnest.android"; minSdk = 29; targetSdk = 35; versionCode = 218; versionName = "0.2.18-alpha"; buildConfigField("String", "GIT_COMMIT", "\"${System.getenv("GITHUB_SHA")?.take(7) ?: "local"}\"") }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
  kotlinOptions { jvmTarget = "17" }
  buildFeatures { compose = true; buildConfig = true }
