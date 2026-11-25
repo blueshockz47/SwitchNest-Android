@@ -37,6 +37,9 @@ class CatalogWorker(context:Context,params:WorkerParameters):Worker(context,para
         val records=runCatching { InstalledHomebrew(context).records() }.getOrDefault(emptyList())
             .groupBy { it.repo.lowercase(java.util.Locale.ROOT) to it.target }.values.mapNotNull { it.lastOrNull() }.filter { !it.removed && HomebrewCatalog.validRepository(it.repo) }
             .groupBy { it.repo.lowercase(java.util.Locale.ROOT) }.toSortedMap().values.toList()
+        val manager=context.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel("catalog_updates","Homebrew updates",NotificationManager.IMPORTANCE_DEFAULT))
+        val notificationsAllowed=manager.areNotificationsEnabled() && manager.getNotificationChannel("catalog_updates").importance!=NotificationManager.IMPORTANCE_NONE && (Build.VERSION.SDK_INT<33 || context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)==android.content.pm.PackageManager.PERMISSION_GRANTED)
         var changed=0
         val edit=prefs.edit()
         if(records.isNotEmpty()) {
@@ -46,10 +49,11 @@ class CatalogWorker(context:Context,params:WorkerParameters):Worker(context,para
                 if(isStopped || !prefs.getBoolean("enabled",false)) return Result.success()
                 val group=records[(start+i)%records.size]
                 val repo=group.first().repo
-                val latest=runCatching { GithubReleases.latest(repo,true) }.getOrNull() ?: continue
-                if(latest.assets.isEmpty()) continue
+                val latest=runCatching { if(prefs.getBoolean("prerelease",false)) GithubReleases.history(repo,1).firstOrNull { release -> release.assets.any { GithubReleases.validAsset(repo,it) } } else GithubReleases.latest(repo,true) }.getOrNull() ?: continue
+                if(latest.assets.none { GithubReleases.validAsset(repo,it) }) continue
                 val key="seen:"+repo.lowercase(java.util.Locale.ROOT)
-                if(group.any { it.tag!=latest.tag } && prefs.getString(key,"")!=latest.tag) { changed++;edit.putString(key,latest.tag) }
+                edit.putString("latest:"+repo.lowercase(java.util.Locale.ROOT),latest.tag)
+                if(group.any { it.tag!=latest.tag } && prefs.getString(key,"")!=latest.tag) { changed++; if(notificationsAllowed) edit.putString(key,latest.tag) }
             }
             edit.putInt("cursor",(start+count)%records.size)
         }
@@ -58,7 +62,7 @@ class CatalogWorker(context:Context,params:WorkerParameters):Worker(context,para
         if(newCount>0 || changed>0) {
             val manager=context.getSystemService(NotificationManager::class.java)
             manager.createNotificationChannel(NotificationChannel("catalog_updates","Homebrew updates",NotificationManager.IMPORTANCE_DEFAULT))
-            if(Build.VERSION.SDK_INT<33 || context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)==android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            if(notificationsAllowed) {
                 val intent=PendingIntent.getActivity(context,0,Intent(context,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
                 manager.notify(503,Notification.Builder(context,"catalog_updates").setSmallIcon(android.R.drawable.stat_notify_sync).setContentTitle("SwitchNest Homebrew").setContentText("$newCount new listings • $changed release differences").setContentIntent(intent).setAutoCancel(true).build())
             }
