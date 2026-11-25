@@ -266,11 +266,13 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
         if (item in queue) queue.remove(item) else queue.add(item)
         results.clear()
     }
+    var customBatch by remember { mutableStateOf(false) }
     fun transferBatch(destination:String?=null, sourceTree:Uri?=tree, phoneFolder:String?=localPath.lastOrNull()) {
         if (!active || busy || queue.isEmpty() || (destination==null && loadedPath != remotePath)) return
         val root = sourceTree ?: return
         val folder = phoneFolder ?: return
         val path = destination ?: remotePath
+        customBatch = destination != null
         busy = true
         results.clear()
         stopQueue = false
@@ -323,6 +325,7 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             results.add(QueueResult(item, result.isSuccess, if (result.isSuccess) "Completed" else if (task.cancelled) "Cancelled" else result.exceptionOrNull()?.message ?: "Failed"))
             if (task.cancelled) stopQueue = true
           }
+          if(customBatch && queue.isNotEmpty()) { queue.forEach { results.add(QueueResult(it,false,"Not transferred")) };queue.clear() }
           busy = false
           localRefresh++
           load(remotePath)
@@ -480,7 +483,7 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             }
             Row {
                 TextButton(enabled=!busy && active && tree!=null && results.isEmpty() && queue.all { it.upload } && localVisible.isNotEmpty(),onClick={queue.clear();queue.addAll(localVisible.map { QueueItem(it,true) })}) { Text("Select all") }
-                TextButton(enabled=!busy && active && queue.isNotEmpty() && queue.all { it.upload },onClick={val entries=queue.map { it.entry };queue.clear();beginCopy(entries)}) { Text("Copy to…") }
+                TextButton(enabled=!busy && active && results.isEmpty() && queue.isNotEmpty() && queue.all { it.upload },onClick={val entries=queue.map { it.entry };queue.clear();beginCopy(entries)}) { Text("Copy to…") }
             }
             Text(localStatus,style=MaterialTheme.typography.bodySmall)
             if(gridView) LazyVerticalGrid(columns=GridCells.Adaptive(100.dp),modifier=Modifier.weight(1f).fillMaxWidth()) {
@@ -605,11 +608,11 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             results.filter { !it.success }.forEach { failure ->
                 Text(failure.item.entry.name + ": " + failure.message + if(failure.item.entry.directory) " • Partial folder may remain; inspect destination before retrying." else "")
             }
-            if (!busy && results.any { !it.success && !it.item.entry.directory }) OutlinedButton(onClick = {
+            if (!busy && !customBatch && results.any { !it.success && !it.item.entry.directory }) OutlinedButton(onClick = {
                 results.filter { !it.success && !it.item.entry.directory }.forEach { if (it.item !in queue) queue.add(it.item) }
                 results.clear()
             }) { Text("Retry failed files") }
-            if (!busy && (queue.isNotEmpty() || results.isNotEmpty())) TextButton(onClick = { queue.clear(); results.clear(); batchTotal = 0 }) { Text("Clear queue and history") }
+            if (!busy && (queue.isNotEmpty() || results.isNotEmpty())) TextButton(onClick = { queue.clear(); results.clear(); batchTotal = 0; customBatch=false }) { Text("Clear queue and history") }
 
 
         }
