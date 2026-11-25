@@ -225,7 +225,7 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
             }
         }
     }, confirmButton = { TextButton(enabled = !receiptBusy,onClick = { showInstalled = false }) { Text("Close") } })
-    if (confirmUpdate) AlertDialog(onDismissRequest = { confirmUpdate = false }, title = { Text("Update recorded NRO?") }, text = { Text("Close the homebrew on the console first. Only a matching single NRO can be replaced. Original files and a verified backup are retained. Confirm this is the correct console.") }, confirmButton = { TextButton(onClick = { confirmUpdate = false; startInstall(true) }, enabled = active && install == null) { Text("Update") } }, dismissButton = { TextButton(onClick = { confirmUpdate = false }) { Text("Cancel") } })
+    if (confirmUpdate) AlertDialog(onDismissRequest = { confirmUpdate = false }, title = { Text("Update recorded homebrew?") }, text = { Text("Close the homebrew on the console first. Only NRO files in a matching package layout can be replaced. Non-NRO files must be unchanged. Original files and a verified backup are retained. Confirm this is the correct console.") }, confirmButton = { TextButton(onClick = { confirmUpdate = false; startInstall(true) }, enabled = active && install == null) { Text("Update") } }, dismissButton = { TextButton(onClick = { confirmUpdate = false }) { Text("Cancel") } })
     if (confirmInstall) AlertDialog(onDismissRequest = { confirmInstall = false }, title = { Text("Install to Switch 2?") }, text = { Text("Destination: $targetIp:$port /switch/\nPackage folders will be preserved under /switch/. Existing files will not be overwritten. A failed installation may leave completed files and folders.") }, confirmButton = { TextButton(onClick = { startInstall() }, enabled = active && install == null) { Text("Install") } }, dismissButton = { TextButton(onClick = { confirmInstall = false }) { Text("Cancel") } })
     releaseEntry?.let { entry ->
         if (selectedAsset != null) {
@@ -253,7 +253,7 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
                         Text(BrowserPresentation.size(installBytes) + " / " + BrowserPresentation.size(installTotal))
                         TextButton(onClick = { install?.cancel() }) { Text("Cancel installation") }
                     } else TextButton(onClick = { confirmInstall = true }, enabled = active && sourceIp.isNotBlank() && targetIp.isNotBlank() && port in 1..65535) { Text("Install to Switch 2") }
-                    if (install == null && active && item.files == 1 && receipts.any { it.repo.equals(stagedIdentity?.first,true) && it.target == "$targetIp:$port" && it.files.size == 1 && HomebrewBackup.eligible(it.files) }) TextButton(onClick = { confirmUpdate = true }) { Text("Update recorded NRO") }
+                    if (install == null && active && receipts.any { it.repo.equals(stagedIdentity?.first,true) && it.target == "$targetIp:$port" && HomebrewBackup.eligible(it.files) }) TextButton(onClick = { confirmUpdate = true }) { Text("Update recorded homebrew") }
                     Text(if (item.verified) "SHA-256 matches GitHub metadata" else "SHA-256 calculated; no published digest")
                     Text(item.sha256)
                     TextButton(onClick = {
