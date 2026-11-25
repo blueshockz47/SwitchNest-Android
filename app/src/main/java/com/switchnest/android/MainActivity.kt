@@ -78,7 +78,7 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("SwitchNest", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
             Text("Android Edition • ${BuildConfig.VERSION_NAME}")
-            Text("Phase 2B.15 • ${BuildConfig.GIT_COMMIT}")
+            Text("Phase 2B.17 • ${BuildConfig.GIT_COMMIT}")
             Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp)) { Text("Connection status"); Text(hotspot.message) } }
             OutlinedCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -104,7 +104,7 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
                         OutlinedButton(onClick = stopDns) { Text("Stop local DNS") }
                         Text(dnsStatus)
                         Text("Experimental DNS: Android controls hotspot DHCP and system DNS. Port 53 was denied on the tested Xperia; leave custom DNS stopped for direct-IP testing.")
-                        OutlinedButton(onClick = startHttp) { Text("Start local HTTP test") }
+                        OutlinedButton(onClick = startHttp) { Text("Start compatibility HTTP") }
                         OutlinedButton(onClick = stopHttp) { Text("Stop local HTTP test") }
                         Text(httpStatus)
                     }
