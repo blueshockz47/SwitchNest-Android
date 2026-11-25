@@ -49,6 +49,7 @@ class HotspotService : Service() {
     private fun retryDetection(token: Int, remaining: Int) {
         if (token != generation || destroyed || ui.state != HotspotState.ACTIVE) return
         detectHotspotIp()
+        if (hotspotIp.isNotEmpty() && http == null) startHttp()
         if (hotspotIp.isEmpty() && remaining > 0) ticker.postDelayed({ retryDetection(token, remaining - 1) }, 750)
     }
     fun detectHotspotIp() {
@@ -66,7 +67,8 @@ class HotspotService : Service() {
     private val refreshHttp = object : Runnable {
         override fun run() {
             val test = http ?: return
-            httpStatus = "Open http://$hotspotIp:${test.port}/ on connected client. ${if (test.port == 80) "Standard HTTP port available" else "Port 80 unavailable; diagnostic fallback only"}\nResponses written: ${test.requests.get()}\nLast client: ${test.lastClient}\nReceived: ${test.received.get()} bytes; sent: ${test.sent.get()} bytes\nLast HTTP error: ${test.lastError}"
+            if (!test.isRunning()) { startHttp(); return }
+            httpStatus = "Open http://$hotspotIp:${test.port}/ on connected client. ${if (test.port == 80) "Standard HTTP port available" else "Local-only compatibility proxy"}\nResponses written: ${test.requests.get()}\nLast client: ${test.lastClient}\nReceived: ${test.received.get()} bytes; sent: ${test.sent.get()} bytes\nLast HTTP error: ${test.lastError}"
             ticker.postDelayed(this, 1000)
         }
     }
@@ -83,7 +85,7 @@ class HotspotService : Service() {
             val address = candidates().singleOrNull()?.address ?: error("Unique hotspot address unavailable")
             hotspotIp = address.hostAddress.orEmpty()
             if (diagnostics.startsWith("Unique hotspot IPv4")) diagnostics = "Hotspot IPv4 detected: $hotspotIp"
-            val test = try { LocalHttpTest(address, 80).apply { start() } } catch (e: Exception) { LocalHttpTest(address, 8080).apply { start() } }
+            val test = LocalHttpTest(address, 8080).apply { start() }
             http = test
             refreshHttp.run()
         } catch (e: Exception) { httpStatus = "HTTP test unavailable: ${e.message}" }
@@ -191,8 +193,9 @@ class HotspotService : Service() {
             ticker.post { if (token == generation && !destroyed) { diagnostics = result; checking = false } }
         }.start()
     }
-    fun checkFtp(ip: String) {
+    fun checkFtp(ip: String, port: Int) {
         if (checking || ui.state != HotspotState.ACTIVE) return
+        if (port !in 1..65535) { diagnostics = "Invalid FTP port"; return }
         val parts = ip.split('.')
         if (parts.size != 4 || parts.any { it.isEmpty() || it.any { ch -> ch !in '0'..'9' } || (it.toIntOrNull() ?: -1) !in 0..255 }) { diagnostics = "Enter a valid IPv4 address"; return }
         val address = InetAddress.getByAddress(parts.map { it.toInt().toByte() }.toByteArray())
@@ -202,7 +205,7 @@ class HotspotService : Service() {
         checking = true
         val token = generation
         Thread {
-            val result = runCatching { Socket().use { it.bind(InetSocketAddress(iface.address, 0)); it.connect(InetSocketAddress(address, 5000), 1500); it.soTimeout = 1500; val banner = ByteArray(3); java.io.DataInputStream(it.getInputStream()).readFully(banner); if (String(banner, Charsets.US_ASCII) == "220") "FTP service found at $ip:5000; device identity not verified" else "Port reachable, FTP banner not confirmed" } }.getOrElse { "FTP not confirmed at $ip:5000" }
+            val result = runCatching { Socket().use { it.bind(InetSocketAddress(iface.address, 0)); it.connect(InetSocketAddress(address, port), 1500); it.soTimeout = 1500; val banner = ByteArray(3); java.io.DataInputStream(it.getInputStream()).readFully(banner); if (String(banner, Charsets.US_ASCII) == "220") "FTP service found at $ip:$port; device identity not verified" else "Port reachable, FTP banner not confirmed" } }.getOrElse { "FTP not confirmed at $ip:$port" }
             ticker.post { if (token == generation && !destroyed) { diagnostics = result; checking = false } }
         }.start()
     }
