@@ -179,7 +179,7 @@ object FtpBrowser {
 }
 
 @Composable
-fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boolean) {
+fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boolean, selectProfile:(String,Int)->Unit, discover:()->Unit, checking:Boolean) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var remotePath by remember(sourceIp, targetIp, port, active) { mutableStateOf("/") }
@@ -361,6 +361,43 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
         AlertDialog(onDismissRequest = { pending = null }, title = { Text(if (upload) "Upload file?" else "Download file?") }, text = { Text(entry.name + "\nExisting files will not be intentionally overwritten.") }, confirmButton = { TextButton(onClick = { pending = null; queue.clear(); queue.add(QueueItem(entry, upload)); transferBatch() }) { Text("Transfer") } }, dismissButton = { TextButton(onClick = { pending = null }) { Text("Cancel") } })
     }
     var showQueue by remember { mutableStateOf(false) }
+    val bookmarks=remember { context.getSharedPreferences("ftp_bookmarks",0) }
+    var profiles by remember { mutableStateOf(bookmarks.getStringSet("profiles",emptySet()).orEmpty().toList().sorted()) }
+    var favorites by remember { mutableStateOf(bookmarks.getStringSet("paths",emptySet()).orEmpty().filter { FtpBrowser.validPath(it) }.sorted()) }
+    var showProfiles by remember { mutableStateOf(false) }
+    var showFavorites by remember { mutableStateOf(false) }
+    val navigationAllowed = !busy && queue.isEmpty() && results.isEmpty() && pending==null && operation.isEmpty()
+    if(showProfiles) AlertDialog(onDismissRequest={showProfiles=false},title={Text("Saved connections")},text={
+        Column(Modifier.heightIn(max=360.dp).verticalScroll(rememberScrollState())) {
+            Text("Saved addresses may change. Verify your console before transferring.")
+            TextButton(enabled=navigationAllowed && active && !checking,onClick={showProfiles=false;discover()}) { Text("Find My Switch IP") }
+            TextButton(enabled=navigationAllowed && loadedPath==remotePath && port in 1..65535,onClick={
+                profiles=(listOf("$targetIp:$port")+profiles).distinct().take(20);bookmarks.edit().putStringSet("profiles",profiles.toSet()).apply()
+            }) { Text("Save current connection") }
+            profiles.forEach { profile ->
+                Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+                    TextButton(modifier=Modifier.weight(1f),enabled=navigationAllowed && active,onClick={
+                        val address=profile.substringBefore(':');val number=profile.substringAfter(':').toIntOrNull()
+                        if(number!=null && number in 1..65535 && address.matches(Regex("[0-9.]{7,15}"))) {showProfiles=false;selectProfile(address,number)}
+                    }) { Text(profile) }
+                    TextButton(onClick={profiles=profiles-profile;bookmarks.edit().putStringSet("profiles",profiles.toSet()).apply()}) { Text("Remove") }
+                }
+            }
+        }
+    },confirmButton={TextButton(onClick={showProfiles=false}){Text("Close")}})
+    if(showFavorites) AlertDialog(onDismissRequest={showFavorites=false},title={Text("Switch 2 favorites")},text={
+        Column(Modifier.heightIn(max=360.dp).verticalScroll(rememberScrollState())) {
+            TextButton(enabled=navigationAllowed && active && loadedPath==remotePath,onClick={
+                favorites=(listOf(remotePath)+favorites).distinct().take(50);bookmarks.edit().putStringSet("paths",favorites.toSet()).apply()
+            }) { Text("Bookmark current folder") }
+            favorites.forEach { path ->
+                Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+                    TextButton(modifier=Modifier.weight(1f),enabled=navigationAllowed && active && targetIp.isNotBlank(),onClick={showFavorites=false;load(path)}) { Text(path) }
+                    TextButton(onClick={favorites=favorites-path;bookmarks.edit().putStringSet("paths",favorites.toSet()).apply()}) { Text("Remove") }
+                }
+            }
+        }
+    },confirmButton={TextButton(onClick={showFavorites=false}){Text("Close")}}
     var storage by remember { mutableIntStateOf(0) }
     val viewPrefs = remember { context.getSharedPreferences("ftp_view",0) }
     var gridView by remember { mutableStateOf(viewPrefs.getBoolean("grid",true)) }
@@ -369,6 +406,7 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             Text("FTP Manager",style=MaterialTheme.typography.titleLarge,modifier=Modifier.weight(1f))
             OutlinedButton(onClick={showQueue=true}) { Text("Queue (${queue.size})") }
         }
+        Row { TextButton(onClick={showProfiles=true},enabled=navigationAllowed) { Text("Connections") }; TextButton(onClick={showFavorites=true},enabled=navigationAllowed) { Text("Favorites") } }
         monitor?.let { Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(8.dp)) { TransferMonitorPanel(it); if(folderProgress.isNotBlank()) Text(folderProgress) } } }
         Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
             FilterChip(selected=multi,onClick={if(!busy && queue.isEmpty()) multi=!multi},label={Text("Multi-select")},enabled=!busy && queue.isEmpty())
