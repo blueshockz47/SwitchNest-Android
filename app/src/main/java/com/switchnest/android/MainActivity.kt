@@ -127,10 +127,6 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
                     Text(if (ip.isBlank()) "Not discovered" else "$ip:$port", style = MaterialTheme.typography.titleMedium)
                     Button(onClick = discover, enabled = hotspot.state == HotspotState.ACTIVE && !checking, modifier = Modifier.fillMaxWidth()) { Text("Find My Switch IP") }
                     Text("Start the FTP server on your Switch 2 first.", style = MaterialTheme.typography.bodySmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { tab = 1 },modifier = Modifier.weight(1f)) { Text("FTP Manager") }
-                        OutlinedButton(onClick = { tab = 2 },modifier = Modifier.weight(1f)) { Text("Homebrew") }
-                    }
                 }
             }
             OutlinedCard(Modifier.fillMaxWidth()) {
