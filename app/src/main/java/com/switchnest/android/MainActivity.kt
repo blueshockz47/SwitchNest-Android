@@ -18,6 +18,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -80,8 +83,7 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Offline Hotspot", style = MaterialTheme.typography.titleMedium)
                     if (hotspot.state == HotspotState.ACTIVE) {
-                        Text("SSID: ${hotspot.ssid}")
-                        Text("Password: ${hotspot.password}")
+                        WifiCredentials(hotspot.ssid, hotspot.password)
                         Text("Internet isolation: local-only API; device verification pending")
                     }
                     Button(onClick = start, enabled = hotspot.state == HotspotState.OFF || hotspot.state == HotspotState.ERROR) { Text("Start hotspot") }
@@ -100,7 +102,7 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
                         OutlinedButton(onClick = stopDns) { Text("Stop local DNS") }
                         Text(dnsStatus)
                     }
-                    Text("Start the FTP server on your Switch 2 before connecting.")
+
                 }
             }
             Foundation.modules.drop(1).forEach { module ->
@@ -108,4 +110,29 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
             }
         }
     }
+}
+
+@Composable
+fun WifiCredentials(ssid: String, password: String) {
+    val context = LocalContext.current
+    var show by remember(ssid, password) { mutableStateOf(false) }
+    var expanded by remember(ssid, password) { mutableStateOf(false) }
+    val qr = remember(ssid, password) { runCatching { WifiQr.bitmap(ssid, password).asImageBitmap() }.getOrNull() }
+    fun copy(label: String, value: String) {
+        val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText(label, value))
+    }
+    Text("SSID: $ssid")
+    OutlinedButton(onClick = { copy("SSID", ssid) }) { Text("Copy SSID") }
+    Text("Password: " + if (show) password else "••••••••")
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = { show = !show }) { Text(if (show) "Hide" else "Show") }
+        OutlinedButton(onClick = { copy("Wi-Fi password", password) }) { Text("Copy password") }
+    }
+    if (qr != null) {
+        Image(qr, contentDescription = "Wi-Fi connection QR code", modifier = Modifier.size(200.dp))
+        OutlinedButton(onClick = { expanded = true }) { Text("Enlarge QR code") }
+        Text("Scan with your phone camera to connect.")
+        if (expanded) AlertDialog(onDismissRequest = { expanded = false }, title = { Text("Scan to connect") }, text = { Image(qr, contentDescription = "Wi-Fi QR code", modifier = Modifier.fillMaxWidth().aspectRatio(1f)) }, confirmButton = { TextButton(onClick = { expanded = false }) { Text("Close") } })
+    } else Text("QR code unavailable")
 }
