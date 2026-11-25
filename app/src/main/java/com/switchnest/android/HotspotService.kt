@@ -133,7 +133,7 @@ class HotspotService : Service() {
                 val hotspot = candidates().singleOrNull()?.address?.hostAddress ?: "unconfirmed"
                 val port = runCatching { DatagramSocket(null).use { it.bind(InetSocketAddress(InetAddress.getLoopbackAddress(), 53)) } }.isSuccess
                 val localDns = candidates().singleOrNull()?.address?.let { gateway ->
-                    val query = byteArrayOf(0x53, 0x4e, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 10) +
+                    var query = byteArrayOf(0x53, 0x4e, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 10) +
                         "switchnest".toByteArray(Charsets.US_ASCII) + byteArrayOf(7) +
                         "invalid".toByteArray(Charsets.US_ASCII) + byteArrayOf(0, 0, 1, 0, 1)
                     fun describe(reply: ByteArray, length: Int): String {
@@ -178,7 +178,12 @@ class HotspotService : Service() {
                     query[1] = 0x4f
                     val udpRecursive = udpProbe()
                     val tcpRecursive = tcpProbe()
-                    "Gateway UDP DNS (RD=0): $udp\nGateway TCP DNS (RD=0): $tcp\nGateway UDP DNS (RD=1): $udpRecursive\nGateway TCP DNS (RD=1): $tcpRecursive\nHost-side probe only; client DNS routing unverified."
+                    query = byteArrayOf(0x53, 0x50, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 7) +
+                        "example".toByteArray(Charsets.US_ASCII) + byteArrayOf(3) +
+                        "com".toByteArray(Charsets.US_ASCII) + byteArrayOf(0, 0, 1, 0, 1)
+                    val normalUdp = udpProbe()
+                    val normalTcp = tcpProbe()
+                    "Gateway UDP DNS (RD=0): $udp\nGateway TCP DNS (RD=0): $tcp\nGateway UDP DNS (RD=1): $udpRecursive\nGateway TCP DNS (RD=1): $tcpRecursive\nGateway example.com UDP (RD=0): $normalUdp\nGateway example.com TCP (RD=0): $normalTcp\nNormal-name probe requests no recursion; system behavior is not controlled by app.\nHost-side probe only; client DNS routing unverified."
                 } ?: "Local DNS probes skipped: gateway unconfirmed"
                 "Local-only API requested; client internet isolation requires external test.\nHotspot IPv4: $hotspot\nLocal IPv4 candidates: ${addresses.joinToString().ifEmpty { "none" }}\nUDP 53 loopback bind: ${if (port) "available" else "unavailable"}. Hotspot DNS routing not verified.\n$localDns\nNintendo check: ctest.p01.ctest.srv.nintendo.net (not queried; console test required). Custom DNS requires port 53; no upstream fallback."
             }.getOrElse { "Diagnostics unavailable: ${it.javaClass.simpleName}" }
