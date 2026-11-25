@@ -20,6 +20,15 @@ object FolderTransfer {
         visit(root,listOf(root.name))
         return nodes
     }
+    fun totalBytes(nodes:List<Node>):Long {
+        var total=0L
+        for(node in nodes) if(!node.entry.directory) {
+            val size=node.entry.size
+            if(size<0 || size>Long.MAX_VALUE-total) return -1L
+            total+=size
+        }
+        return total
+    }
     private fun localList(resolver:ContentResolver,root:Uri,id:String):List<BrowserEntry> {
         val cols=arrayOf(D.Document.COLUMN_DOCUMENT_ID,D.Document.COLUMN_DISPLAY_NAME,D.Document.COLUMN_MIME_TYPE,D.Document.COLUMN_SIZE)
         return resolver.query(D.buildChildDocumentsUriUsingTree(root,id),cols,null,null,null)?.use { c ->
@@ -34,7 +43,8 @@ object FolderTransfer {
     fun transfer(resolver:ContentResolver,root:Uri,folder:String,source:InetAddress,target:InetAddress,port:Int,path:String,entry:BrowserEntry,upload:Boolean,task:TransferMonitor,progress:(Int,Int,Long,Long)->Unit) = FtpBrowser.exclusive {
         fun remote(parts:List<String>)=parts.fold(path) { p,n -> FtpBrowser.childPath(p,n) }
         val nodes=plan(entry,{ e,parts -> if(upload) localList(resolver,root,e.id) else FtpBrowser.list(source,target,port,remote(parts)) },task::check)
-        val total=if(nodes.any { !it.entry.directory && it.entry.size<0 }) -1L else nodes.filter { !it.entry.directory }.sumOf { it.entry.size }
+        val total=totalBytes(nodes)
+        task.expectedTotal.set(total)
         val localIds=mutableMapOf<List<String>,String>(emptyList<String>() to folder)
         var bytes=0L
         // Reject existing root rather than merging or overwriting.
@@ -75,5 +85,6 @@ object FolderTransfer {
             }
             progress(i+1,nodes.size,bytes,total)
         }
+        task.finalizeTransfer()
     }
 }
