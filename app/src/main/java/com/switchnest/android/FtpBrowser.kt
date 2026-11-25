@@ -62,6 +62,7 @@ object BrowserPresentation {
 
 object FtpBrowser {
     @Synchronized fun <T> exclusive(action: () -> T): T = action()
+    fun validPath(path: String) = path == "/" || (path.startsWith("/") && path.substring(1).split('/').all(::validName))
     fun validName(name: String) = name.isNotBlank() && name !in listOf(".", "..") && name.none { it == '/' || it == '\\' || it.isISOControl() }
     fun mutate(source: InetAddress, target: InetAddress, port: Int, path: String, operation: String, entry: BrowserEntry?, name: String) = session(source, target, port) { client ->
         require(path.startsWith("/") && path.split('/').filter { it.isNotEmpty() }.all(::validName))
@@ -108,6 +109,7 @@ object FtpBrowser {
         } finally { if (client.isConnected) runCatching { client.disconnect() } }
     }
     fun list(source: InetAddress, target: InetAddress, port: Int, path: String): List<BrowserEntry> = session(source, target, port) { client ->
+            require(validPath(path))
             val files = client.listFiles(path)
             check(client.replyCode in 200..299) { "Directory listing failed: ${client.replyCode}" }
             files.filter { validName(it.name) && (it.isDirectory || it.isFile) }
@@ -115,7 +117,7 @@ object FtpBrowser {
                 .sortedWith(compareBy<BrowserEntry> { !it.directory }.thenBy { it.name.lowercase() })
     }
     fun upload(source: InetAddress, target: InetAddress, port: Int, path: String, name: String, input: java.io.InputStream, monitor: TransferMonitor) = session(source, target, port) { client ->
-        require(name.isNotBlank() && name !in listOf(".", "..") && name.none { it == '/' || it == '\r' || it == '\n' || it == '\u0000' })
+        require(validName(name) && validPath(path))
         val finalPath = path.trimEnd('/') + "/" + name
         val temp = path.trimEnd('/') + "/.switchnest-" + java.util.UUID.randomUUID() + ".part"
         fun ensureAbsent() {
@@ -129,6 +131,7 @@ object FtpBrowser {
         var completed = false
         try {
             check(client.storeFile(temp, input)) { "Upload failed" }
+            client.setCopyStreamListener(null)
             if (monitor.total >= 0) {
                 val uploaded = client.listFiles(temp)
                 check(client.replyCode in 200..299 && uploaded.size == 1 && uploaded[0].isFile && uploaded[0].size == monitor.total) { "Uploaded size verification failed" }
@@ -141,9 +144,12 @@ object FtpBrowser {
         } finally { if (!completed) { runCatching { client.disconnect() }; runCatching { session(source, target, port) { cleanup -> cleanup.deleteFile(temp) } } } }
     }
     fun download(source: InetAddress, target: InetAddress, port: Int, path: String, output: java.io.OutputStream, monitor: TransferMonitor) = session(source, target, port) { client ->
+        require(validPath(path) && path != "/")
         monitor.check()
         client.setCopyStreamListener(monitor.listener())
         check(client.retrieveFile(path, output)) { "Download failed" }
+        monitor.check()
+        check(monitor.total < 0 || monitor.bytes.get() == monitor.total) { "Downloaded size mismatch" }
     }
 }
 
