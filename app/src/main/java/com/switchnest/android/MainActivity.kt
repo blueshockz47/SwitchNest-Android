@@ -176,7 +176,7 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
                     }
                 }
                 RetainedPage(tab == 1) {
-                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+                    Column(Modifier.fillMaxSize().padding(12.dp)) {
                         key(hotspotIp, ip, port, hotspot.state) { FtpBrowserPanel(hotspotIp, ip, port.toIntOrNull() ?: 0, hotspot.state == HotspotState.ACTIVE) }
                     }
                 }
@@ -199,7 +199,7 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
             }
 
                         Text("SwitchNest Android ${BuildConfig.VERSION_NAME}")
-                        Text("Phase 5.0B • ${BuildConfig.GIT_COMMIT}",style=MaterialTheme.typography.bodySmall)
+                        Text("Phase 5.0C • ${BuildConfig.GIT_COMMIT}",style=MaterialTheme.typography.bodySmall)
                     }
                 }
             }
