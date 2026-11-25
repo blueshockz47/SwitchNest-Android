@@ -12,6 +12,7 @@ android {
  buildFeatures { compose = true; buildConfig = true }
 }
 dependencies {
+ implementation("androidx.work:work-runtime-ktx:2.10.0")
  implementation("com.google.zxing:core:3.5.3")
     implementation("commons-net:commons-net:3.11.1")
  implementation("androidx.activity:activity-compose:1.10.1")
