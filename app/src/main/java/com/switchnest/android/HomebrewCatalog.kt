@@ -36,9 +36,29 @@ fun HomebrewManagerPanel() {
     var release by remember { mutableStateOf<HomebrewRelease?>(null) }
     var releaseError by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
+    var history by remember { mutableStateOf(emptyList<HomebrewRelease>()) }
+    var historyPage by remember { mutableIntStateOf(1) }
+    var historyMode by remember { mutableStateOf(false) }
+    var selectedAsset by remember { mutableStateOf<ReleaseAsset?>(null) }
+    var confirmedAsset by remember { mutableStateOf<String?>(null) }
+    fun browseHistory(entry: HomebrewEntry, page: Int) {
+        if (loading) return
+        loading = true
+        historyMode = true
+        releaseError = ""
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { GithubReleases.history(entry.repository, page) } }
+            result.onSuccess { history = it; historyPage = page }.onFailure { releaseError = it.message ?: "Cannot load releases" }
+            loading = false
+        }
+    }
     fun checkRelease(entry: HomebrewEntry, force: Boolean = false) {
         if (loading) return
         releaseEntry = entry
+        historyMode = false
+        history = emptyList()
+        selectedAsset = null
+        confirmedAsset = null
         release = GithubReleases.cached(entry.repository)
         releaseError = ""
         loading = true
@@ -75,20 +95,37 @@ fun HomebrewManagerPanel() {
     val entries = (HomebrewCatalog.starter + custom).distinctBy { it.repository.lowercase(java.util.Locale.ROOT) }
     val visible = HomebrewCatalog.filter(entries, query, category)
     releaseEntry?.let { entry ->
+        if (selectedAsset != null) {
+            val asset = selectedAsset!!
+            AlertDialog(onDismissRequest = { selectedAsset = null }, title = { Text("Confirm asset") }, text = { Text(entry.repository + "\\n" + (release?.tag ?: "") + "\\n" + asset.name + " • " + BrowserPresentation.size(asset.size) + "\\nOnly install trusted Switch 2 compatible files. Download support comes in the next phase.") }, confirmButton = { TextButton(onClick = { confirmedAsset = asset.name; selectedAsset = null }) { Text("Confirm selection") } }, dismissButton = { TextButton(onClick = { selectedAsset = null }) { Text("Cancel") } })
+        } else {
         AlertDialog(onDismissRequest = { if (!loading) releaseEntry = null }, title = { Text(entry.name + " releases") }, text = {
             Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (releaseError.isNotEmpty()) Text(releaseError + if (release != null) " • Showing cached metadata" else "")
-                release?.let { info ->
-                    Text("Version: " + info.tag)
+                Row {
+                    TextButton(onClick = { checkRelease(entry) }, enabled = !loading) { Text("Latest stable") }
+                    TextButton(onClick = { browseHistory(entry, 1) }, enabled = !loading) { Text("All releases") }
+                }
+                if (historyMode) {
+                    Text("Release history • page $historyPage")
+                    history.forEach { item -> TextButton(onClick = { release = item; historyMode = false; confirmedAsset = null }, enabled = !loading) { Text(item.tag + if (item.prerelease) " • Prerelease" else " • Stable") } }
+                    Row {
+                        TextButton(onClick = { browseHistory(entry, historyPage - 1) }, enabled = !loading && historyPage > 1) { Text("Previous") }
+                        TextButton(onClick = { browseHistory(entry, historyPage + 1) }, enabled = !loading && history.size == 10 && historyPage < 100) { Text("Next") }
+                    }
+                } else release?.let { info ->
+                    Text("Version: " + info.tag + if (info.prerelease) " • Prerelease" else " • Stable")
                     Text("Published: " + info.published)
                     Text("NRO / ZIP assets: " + info.assets.size)
-                    info.assets.forEach { asset -> Text(asset.name + " • " + BrowserPresentation.size(asset.size)) }
+                    info.assets.forEach { asset -> TextButton(onClick = { selectedAsset = asset }, enabled = !loading && GithubReleases.validAsset(entry.repository, asset)) { Text(asset.name + " • " + BrowserPresentation.size(asset.size)) } }
+                    confirmedAsset?.let { Text("Selected: $it") }
                     Text("Release notes", style = MaterialTheme.typography.titleSmall)
                     Text(info.notes.ifBlank { "No release notes" })
                 }
             }
-        }, confirmButton = { TextButton(onClick = { checkRelease(entry, true) }, enabled = !loading) { Text("Refresh") } }, dismissButton = { TextButton(onClick = { releaseEntry = null }, enabled = !loading) { Text("Close") } })
+        }, confirmButton = { TextButton(onClick = { if (historyMode) browseHistory(entry, historyPage) else checkRelease(entry, true) }, enabled = !loading) { Text("Refresh") } }, dismissButton = { TextButton(onClick = { releaseEntry = null }, enabled = !loading) { Text("Close") } })
+        }
     }
     if (adding) AlertDialog(onDismissRequest = { adding = false }, title = { Text("Add GitHub repository") }, text = {
         Column {
