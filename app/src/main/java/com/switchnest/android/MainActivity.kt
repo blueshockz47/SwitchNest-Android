@@ -75,7 +75,7 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
     LaunchedEffect(detectedIp) { if (detectedIp.isNotEmpty()) ip = detectedIp }
     LaunchedEffect(hotspot.state) { if (hotspot.state == HotspotState.ACTIVE) detectHotspot() else { ip = "" } }
     val prefs = context.getSharedPreferences("hotspot", Context.MODE_PRIVATE)
-    var direct by remember { mutableStateOf(prefs.getBoolean("direct", false)) }
+    var direct by remember { mutableStateOf(prefs.getBoolean("direct", true)) }
     var ssid by remember { mutableStateOf(prefs.getString("ssid", "DIRECT-SN-SwitchNest").orEmpty()) }
     var password by remember { mutableStateOf(prefs.getString("password", "").orEmpty()) }
     val editable = hotspot.state == HotspotState.OFF || hotspot.state == HotspotState.ERROR
@@ -84,22 +84,22 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("SwitchNest", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
             Text("Android Edition • ${BuildConfig.VERSION_NAME}")
-            Text("Phase 2B.19A • ${BuildConfig.GIT_COMMIT}")
+            Text("Phase 2B.20 • ${BuildConfig.GIT_COMMIT}")
             Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp)) { Text("Connection status"); Text(hotspot.message) } }
             OutlinedCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Offline Hotspot", style = MaterialTheme.typography.titleMedium)
                     if (hotspot.state == HotspotState.ACTIVE) {
                         WifiCredentials(hotspot.ssid, hotspot.password)
-                        Text("Internet isolation: local-only API; device verification pending")
+                        Text("Internet isolation: client verification pending; not guaranteed by hotspot mode")
                     }
                     if (editable) {
                         Row { RadioButton(selected = !direct, onClick = { direct = false }); Text("AndroidShare (working fallback)") }
-                        Row { RadioButton(selected = direct, onClick = { direct = true }); Text("Wi-Fi Direct (experimental)") }
+                        Row { RadioButton(selected = direct, onClick = { direct = true }); Text("Wi-Fi Direct (preferred)") }
                         if (direct) {
                             OutlinedTextField(value = ssid, onValueChange = { ssid = it }, label = { Text("Persistent SSID") }, singleLine = true)
                             OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Password (8–63 ASCII characters)") }, singleLine = true, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
-                            Text("Gateway persistence and internet isolation are unverified. Test with another client before connecting the console.")
+                            Text("Keep Wi-Fi enabled. Gateway persistence passed on Xperia; other devices may differ. Verify isolation before connecting the console.")
                         }
                     }
                     Button(onClick = { prefs.edit().putBoolean("direct", direct).putString("ssid", ssid).putString("password", password).apply(); start() }, enabled = editable && valid) { Text("Start hotspot") }
@@ -115,8 +115,9 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
                         OutlinedButton(onClick = { checkFtp(ip, port.toIntOrNull() ?: 0) }, enabled = !checking) { Text("Check Switch FTP") }
                         Text(diagnostics)
                         OutlinedButton(onClick = detectHotspot) { Text("Detect hotspot IPv4") }
+                        Text("Hotspot IPv4: ${hotspotIp.ifEmpty { "Not detected" }}")
                         Text("Switch 2 connection settings", style = MaterialTheme.typography.titleMedium)
-                        Text("IP and DNS: Automatic\\nProxy: On\\nServer: $hotspotIp\\nPort: 8080\\nAuthentication: Off")
+                        Text("IP and DNS: Automatic\nProxy: On\nServer: $hotspotIp\nPort: 8080\nAuthentication: Off")
                         OutlinedButton(onClick = { context.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("Proxy IP", hotspotIp)) }, enabled = hotspotIp.isNotEmpty()) { Text("Copy proxy IP") }
                         OutlinedButton(onClick = startHttp) { Text("Restart compatibility responder") }
                         Text(httpStatus)
