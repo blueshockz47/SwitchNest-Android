@@ -19,7 +19,7 @@ import kotlinx.coroutines.launch
 data class BrowserEntry(val name: String, val directory: Boolean, val size: Long, val id: String = "")
 
 object FtpBrowser {
-    fun list(source: InetAddress, target: InetAddress, port: Int, path: String): List<BrowserEntry> {
+    private fun <T> session(source: InetAddress, target: InetAddress, port: Int, action: (FTPClient) -> T): T {
         require(source.isSiteLocalAddress && target.isSiteLocalAddress && port in 1..65535)
         val client = FTPClient()
         client.connectTimeout = 4000
@@ -33,12 +33,37 @@ object FtpBrowser {
             client.connect(target, port, source, 0)
             check(client.login("anonymous", "switchnest")) { "FTP login rejected" }
             client.enterLocalPassiveMode()
+            check(client.setFileType(org.apache.commons.net.ftp.FTP.BINARY_FILE_TYPE)) { "Binary mode rejected" }
+            return action(client)
+        } finally { if (client.isConnected) runCatching { client.disconnect() } }
+    }
+    fun list(source: InetAddress, target: InetAddress, port: Int, path: String): List<BrowserEntry> = session(source, target, port) { client ->
             val files = client.listFiles(path)
             check(client.replyCode in 200..299) { "Directory listing failed: ${client.replyCode}" }
-            return files.filter { it.name != "." && it.name != ".." && '/' !in it.name && '\r' !in it.name && '\n' !in it.name }
+            files.filter { it.name != "." && it.name != ".." && '/' !in it.name && '\r' !in it.name && '\n' !in it.name }
                 .map { BrowserEntry(it.name, it.isDirectory, it.size) }
                 .sortedWith(compareBy<BrowserEntry> { !it.directory }.thenBy { it.name.lowercase() })
-        } finally { if (client.isConnected) runCatching { client.disconnect() } }
+    }
+    fun upload(source: InetAddress, target: InetAddress, port: Int, path: String, name: String, input: java.io.InputStream) = session(source, target, port) { client ->
+        require(name.isNotBlank() && name !in listOf(".", "..") && name.none { it == '/' || it == '\r' || it == '\n' || it == '\u0000' })
+        val finalPath = path.trimEnd('/') + "/" + name
+        val temp = path.trimEnd('/') + "/.switchnest-" + java.util.UUID.randomUUID() + ".part"
+        fun ensureAbsent() {
+            val files = client.listFiles(path)
+            check(client.replyCode in 200..299) { "Cannot verify destination" }
+            check(files.none { it.name.equals(name, ignoreCase = true) }) { "Destination already exists; overwrite disabled" }
+        }
+        ensureAbsent()
+        var completed = false
+        try {
+            check(client.storeFile(temp, input)) { "Upload failed" }
+            ensureAbsent()
+            check(client.rename(temp, finalPath)) { "Cannot finalize upload" }
+            completed = true
+        } finally { if (!completed) runCatching { client.deleteFile(temp) } }
+    }
+    fun download(source: InetAddress, target: InetAddress, port: Int, path: String, output: java.io.OutputStream) = session(source, target, port) { client ->
+        check(client.retrieveFile(path, output)) { "Download failed" }
     }
 }
 
@@ -57,7 +82,8 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) { tree = uri; localPath = listOf(DocumentsContract.getTreeDocumentId(uri)) }
     }
-    LaunchedEffect(tree, localPath) {
+    var localRefresh by remember { mutableIntStateOf(0) }
+    LaunchedEffect(tree, localPath, localRefresh) {
         val root = tree ?: return@LaunchedEffect
         val id = localPath.lastOrNull() ?: return@LaunchedEffect
         local = emptyList()
@@ -73,6 +99,19 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
         local = result.getOrDefault(emptyList())
         localStatus = result.fold({ "${it.size} entries" }, { it.message ?: "Cannot open folder" })
     }
+    fun endpoints(): Pair<InetAddress, InetAddress> {
+        fun ipv4(value: String): InetAddress {
+            val parts = value.split('.')
+            require(parts.size == 4 && parts.all { it.isNotEmpty() && it.all { ch -> ch in '0'..'9' } && (it.toIntOrNull() ?: -1) in 0..255 })
+            return InetAddress.getByAddress(parts.map { it.toInt().toByte() }.toByteArray())
+        }
+        val source = ipv4(sourceIp)
+        val target = ipv4(targetIp)
+        val iface = NetworkInterfaceLookup.find(source) ?: error("Hotspot interface unavailable")
+        require(HotspotDiscovery.hosts(source.address, iface.networkPrefixLength.toInt()).any { it.contentEquals(target.address) }) { "Target outside hotspot subnet" }
+        return source to target
+    }
+    var pending by remember { mutableStateOf<Pair<BrowserEntry, Boolean>?>(null) }
     fun load(path: String) {
         if (!active || busy) return
         busy = true
@@ -95,16 +134,58 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             busy = false
         }
     }
+    fun transfer(entry: BrowserEntry, upload: Boolean) {
+        if (!active || busy) return
+        val root = tree ?: return
+        val folder = localPath.lastOrNull() ?: return
+        val path = remotePath
+        busy = true
+        status = if (upload) "Uploading..." else "Downloading..."
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching {
+                val (source, target) = endpoints()
+                val resolver = context.contentResolver
+                if (upload) {
+                    val uri = DocumentsContract.buildDocumentUriUsingTree(root, entry.id)
+                    resolver.openInputStream(uri)?.use { FtpBrowser.upload(source, target, port, path, entry.name, it) } ?: error("Cannot open source")
+                } else {
+                    require(entry.name.isNotBlank() && entry.name !in listOf(".", "..") && entry.name.none { it == '/' || it == '\r' || it == '\n' })
+                    val children = DocumentsContract.buildChildDocumentsUriUsingTree(root, folder)
+                    val exists = resolver.query(children, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { cursor ->
+                        var found = false
+                        while (cursor.moveToNext()) if (cursor.getString(0).equals(entry.name, ignoreCase = true)) found = true
+                        found
+                    } ?: error("Cannot verify destination")
+                    check(!exists) { "Destination already exists; overwrite disabled" }
+                    val parent = DocumentsContract.buildDocumentUriUsingTree(root, folder)
+                    val temp = DocumentsContract.createDocument(resolver, parent, "application/octet-stream", "switchnest-" + java.util.UUID.randomUUID() + ".part") ?: error("Cannot create temporary file")
+                    var done = false
+                    try {
+                        resolver.openOutputStream(temp, "w")?.use { FtpBrowser.download(source, target, port, path.trimEnd('/') + "/" + entry.name, it) } ?: error("Cannot open destination")
+                        check(DocumentsContract.renameDocument(resolver, temp, entry.name) != null) { "Cannot finalize download" }
+                        done = true
+                    } finally { if (!done) runCatching { DocumentsContract.deleteDocument(resolver, temp) } }
+                }
+            } }
+            busy = false
+            if (result.isSuccess) {
+                if (upload) load(path) else { localRefresh++; status = "Download completed" }
+            } else status = result.exceptionOrNull()?.message ?: "Transfer failed"
+        }
+    }
+    pending?.let { (entry, upload) ->
+        AlertDialog(onDismissRequest = { pending = null }, title = { Text(if (upload) "Upload file?" else "Download file?") }, text = { Text(entry.name + "\nExisting files will not be intentionally overwritten.") }, confirmButton = { TextButton(onClick = { pending = null; transfer(entry, upload) }) { Text("Transfer") } }, dismissButton = { TextButton(onClick = { pending = null }) { Text("Cancel") } })
+    }
     OutlinedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("FTP Manager", style = MaterialTheme.typography.titleMedium)
-            Text("Read-only browser • transfers coming next")
+            Text("File transfers • existing files protected")
             Text("Phone files")
-            OutlinedButton(onClick = { picker.launch(null) }) { Text("Choose folder") }
-            OutlinedButton(onClick = { localPath = localPath.dropLast(1) }, enabled = localPath.size > 1) { Text("Parent folder") }
+            OutlinedButton(onClick = { picker.launch(null) }, enabled = !busy) { Text("Choose folder") }
+            OutlinedButton(onClick = { localPath = localPath.dropLast(1) }, enabled = localPath.size > 1 && !busy) { Text("Parent folder") }
             Text(localStatus)
             local.take(200).forEach { entry ->
-                TextButton(onClick = { if (entry.directory) localPath = localPath + entry.id }, enabled = entry.directory) { Text((if (entry.directory) "Folder: " else "File: ") + entry.name) }
+                TextButton(onClick = { if (entry.directory) localPath = localPath + entry.id else pending = entry to true }, enabled = !busy && (entry.directory || (active && targetIp.isNotBlank()))) { Text((if (entry.directory) "Folder: " else "File: ") + entry.name) }
             }
             if (local.size > 200) Text("Showing first 200 entries")
             HorizontalDivider()
@@ -116,7 +197,7 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             }
             Text(status)
             remote.take(200).forEach { entry ->
-                TextButton(onClick = { load(remotePath.trimEnd('/') + "/" + entry.name + "/") }, enabled = entry.directory && !busy) { Text((if (entry.directory) "Folder: " else "File: ") + entry.name) }
+                TextButton(onClick = { if (entry.directory) load(remotePath.trimEnd('/') + "/" + entry.name + "/") else pending = entry to false }, enabled = !busy && (entry.directory || tree != null)) { Text((if (entry.directory) "Folder: " else "File: ") + entry.name) }
             }
             if (remote.size > 200) Text("Showing first 200 entries")
         }
