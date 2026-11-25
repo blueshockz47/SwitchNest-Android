@@ -390,6 +390,7 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
     OutlinedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Homebrew Manager", style = MaterialTheme.typography.titleMedium)
+            CatalogSchedulePanel()
             Text("Repository catalog • compatibility and release assets not yet verified")
             OutlinedButton(enabled = !receiptBusy && !loading && download == null && install == null,onClick = {
                 receiptStatus = ""
