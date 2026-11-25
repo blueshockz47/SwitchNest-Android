@@ -46,9 +46,15 @@ class HotspotService : Service() {
             }
         }.start()
     }
+    private fun retryDetection(token: Int, remaining: Int) {
+        if (token != generation || destroyed || ui.state != HotspotState.ACTIVE) return
+        detectHotspotIp()
+        if (hotspotIp.isEmpty() && remaining > 0) ticker.postDelayed({ retryDetection(token, remaining - 1) }, 750)
+    }
     fun detectHotspotIp() {
         hotspotIp = runCatching { candidates().singleOrNull()?.address?.hostAddress.orEmpty() }.getOrDefault("")
         if (hotspotIp.isEmpty()) diagnostics = "Unique hotspot IPv4 not identified; automatic discovery unavailable"
+        else if (diagnostics.startsWith("Unique hotspot IPv4")) diagnostics = "Hotspot IPv4 detected: $hotspotIp"
     }
     var diagnostics by mutableStateOf("Not checked")
         private set
@@ -60,7 +66,7 @@ class HotspotService : Service() {
     private val refreshHttp = object : Runnable {
         override fun run() {
             val test = http ?: return
-            httpStatus = "Open http://$hotspotIp:8080/ on connected client. Successful requests: ${test.requests.get()}"
+            httpStatus = "Open http://$hotspotIp:8080/ on connected client. Responses written: ${test.requests.get()}\nLast client: ${test.lastClient}\nReceived: ${test.received.get()} bytes; sent: ${test.sent.get()} bytes\nLast HTTP error: ${test.lastError}"
             ticker.postDelayed(this, 1000)
         }
     }
@@ -76,6 +82,7 @@ class HotspotService : Service() {
         try {
             val address = candidates().singleOrNull()?.address ?: error("Unique hotspot address unavailable")
             hotspotIp = address.hostAddress.orEmpty()
+            if (diagnostics.startsWith("Unique hotspot IPv4")) diagnostics = "Hotspot IPv4 detected: $hotspotIp"
             val test = LocalHttpTest(address)
             test.start()
             http = test
@@ -165,6 +172,7 @@ class HotspotService : Service() {
                         Pair(config?.SSID.orEmpty(), config?.preSharedKey.orEmpty())
                     }
                     ui = HotspotUi(HotspotState.ACTIVE, credentials.first, credentials.second, "Local-only hotspot active; Switch 2 connection not verified")
+                    retryDetection(token, 5)
                 }
                 override fun onStopped() {
                     if (token != generation) return
