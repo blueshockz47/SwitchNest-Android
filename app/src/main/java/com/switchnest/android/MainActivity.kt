@@ -74,11 +74,17 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
     val context = LocalContext.current
     LaunchedEffect(detectedIp) { if (detectedIp.isNotEmpty()) ip = detectedIp }
     LaunchedEffect(hotspot.state) { if (hotspot.state == HotspotState.ACTIVE) detectHotspot() else { ip = "" } }
+    val prefs = context.getSharedPreferences("hotspot", Context.MODE_PRIVATE)
+    var direct by remember { mutableStateOf(prefs.getBoolean("direct", false)) }
+    var ssid by remember { mutableStateOf(prefs.getString("ssid", "DIRECT-SN-SwitchNest").orEmpty()) }
+    var password by remember { mutableStateOf(prefs.getString("password", "").orEmpty()) }
+    val editable = hotspot.state == HotspotState.OFF || hotspot.state == HotspotState.ERROR
+    val valid = !direct || (ssid.matches(Regex("DIRECT-[A-Za-z0-9]{2}-.+")) && ssid.toByteArray().size <= 32 && password.length in 8..63 && password.all { it.code in 32..126 })
     Scaffold { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("SwitchNest", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
             Text("Android Edition • ${BuildConfig.VERSION_NAME}")
-            Text("Phase 2B.18 • ${BuildConfig.GIT_COMMIT}")
+            Text("Phase 2B.19A • ${BuildConfig.GIT_COMMIT}")
             Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp)) { Text("Connection status"); Text(hotspot.message) } }
             OutlinedCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -87,7 +93,16 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
                         WifiCredentials(hotspot.ssid, hotspot.password)
                         Text("Internet isolation: local-only API; device verification pending")
                     }
-                    Button(onClick = start, enabled = hotspot.state == HotspotState.OFF || hotspot.state == HotspotState.ERROR) { Text("Start hotspot") }
+                    if (editable) {
+                        Row { RadioButton(selected = !direct, onClick = { direct = false }); Text("AndroidShare (working fallback)") }
+                        Row { RadioButton(selected = direct, onClick = { direct = true }); Text("Wi-Fi Direct (experimental)") }
+                        if (direct) {
+                            OutlinedTextField(value = ssid, onValueChange = { ssid = it }, label = { Text("Persistent SSID") }, singleLine = true)
+                            OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Password (8–63 ASCII characters)") }, singleLine = true, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+                            Text("Gateway persistence and internet isolation are unverified. Test with another client before connecting the console.")
+                        }
+                    }
+                    Button(onClick = { prefs.edit().putBoolean("direct", direct).putString("ssid", ssid).putString("password", password).apply(); start() }, enabled = editable && valid) { Text("Start hotspot") }
                     OutlinedButton(onClick = stop, enabled = hotspot.state == HotspotState.ACTIVE || hotspot.state == HotspotState.STARTING) { Text("Stop hotspot") }
                     Text("Hotspot runs in a foreground service while active.")
                     if (hotspot.state == HotspotState.ACTIVE) {
