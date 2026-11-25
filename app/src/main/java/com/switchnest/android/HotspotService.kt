@@ -18,6 +18,53 @@ class HotspotService : Service() {
     @Volatile private var directInterface: String? = null
     private fun candidates() = if (direct) directInterface?.let { name -> HotspotDiscovery.interfaces().filter { it.first == name }.map { it.second } }.orEmpty() else HotspotDiscovery.candidates(before)
     private var retries = 0
+    private var missingSamples = 0
+    private var groupCheckPending = false
+    private var httpWanted = true
+    private val health = object : Runnable {
+        override fun run() {
+            if (destroyed || ui.state != HotspotState.ACTIVE) return
+            val token = generation
+            val oldIp = hotspotIp
+            detectHotspotIp()
+            if (oldIp != hotspotIp) {
+                detectedIp = ""
+                stopHttp()
+                stopDns()
+            }
+            missingSamples = if (hotspotIp.isEmpty()) missingSamples + 1 else 0
+            if (missingSamples >= 4) {
+                recover("Hotspot interface lost; attempting bounded recovery")
+                return
+            }
+            if (httpWanted && hotspotIp.isNotEmpty() && http == null) startHttp()
+            if (direct && !groupCheckPending) checkDirectHealth(token)
+            if (token == generation && ui.state == HotspotState.ACTIVE) ticker.postDelayed(this,3000)
+        }
+    }
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun checkDirectHealth(token: Int) {
+        if (!hasDirectPermission()) { directPermissionError(); return }
+        val manager = p2p ?: return
+        val ch = channel ?: return
+        groupCheckPending = true
+        try {
+            manager.requestGroupInfo(ch) { group ->
+                if (token != generation || destroyed) return@requestGroupInfo
+                groupCheckPending = false
+                if (group == null || !group.isGroupOwner || group.`interface` != directInterface) {
+                    ownsGroup = false
+                    recover("Wi-Fi Direct group lost; attempting bounded recovery")
+                }
+            }
+        } catch (e: SecurityException) { directPermissionError() }
+    }
+    private fun beginHealth() {
+        missingSamples = 0
+        groupCheckPending = false
+        ticker.removeCallbacks(health)
+        ticker.postDelayed(health,3000)
+    }
     private val retry = Runnable { if (!destroyed && ui.state == HotspotState.ERROR) startHotspot() }
     private fun recover(message: String) {
         stopHotspot()
@@ -49,6 +96,7 @@ class HotspotService : Service() {
         val password = prefs.getString("password", "")!!
         require(name.matches(Regex("DIRECT-[A-Za-z0-9]{2}-.+")) && name.toByteArray().size <= 32 && password.length in 8..63 && password.all { it.code in 32..126 }) { "Invalid Wi-Fi Direct credentials" }
         val manager = getSystemService(Context.WIFI_P2P_SERVICE) as WifiP2pManager
+        channel?.close()
         val ch = manager.initialize(this, mainLooper, null) ?: error("Wi-Fi Direct unavailable")
         p2p = manager
         channel = ch
@@ -73,7 +121,7 @@ class HotspotService : Service() {
                     }
                 }
                 override fun onSuccess() {
-                    if (token != generation) { runCatching { manager.removeGroup(ch, null) }; return }
+                    if (token != generation) return
                     ownsGroup = true
                     pollDirect(token, 12)
                 }
@@ -92,6 +140,7 @@ class HotspotService : Service() {
                 directInterface = group.`interface`
                 ui = HotspotUi(HotspotState.ACTIVE, group.networkName.orEmpty(), group.passphrase.orEmpty(), "Wi-Fi Direct active; client internet isolation unverified")
                 retryDetection(token, 10)
+                beginHealth()
             } else if (remaining > 0) ticker.postDelayed({ pollDirect(token, remaining - 1) }, 500)
             else { stopHotspot(); ui = HotspotUi(HotspotState.ERROR, message = "Wi-Fi Direct group not ready") }
         } } catch (e: SecurityException) { directPermissionError() }
@@ -122,7 +171,7 @@ class HotspotService : Service() {
     private fun retryDetection(token: Int, remaining: Int) {
         if (token != generation || destroyed || ui.state != HotspotState.ACTIVE) return
         detectHotspotIp()
-        if (hotspotIp.isNotEmpty() && http == null) startHttp()
+        if (httpWanted && hotspotIp.isNotEmpty() && http == null) startHttp()
         if ((hotspotIp.isEmpty() || http == null) && remaining > 0) ticker.postDelayed({ retryDetection(token, remaining - 1) }, 750)
     }
     fun detectHotspotIp() {
@@ -145,6 +194,8 @@ class HotspotService : Service() {
             ticker.postDelayed(this, 1000)
         }
     }
+    fun pauseHttp() { httpWanted = false; stopHttp() }
+    fun resumeHttp() { httpWanted = true; startHttp() }
     fun stopHttp() {
         ticker.removeCallbacks(refreshHttp)
         http?.close()
@@ -306,6 +357,7 @@ class HotspotService : Service() {
                     }
                     ui = HotspotUi(HotspotState.ACTIVE, credentials.first, credentials.second, "Local-only hotspot active; Switch 2 connection not verified")
                     retryDetection(token, 5)
+                    beginHealth()
                 }
                 override fun onStopped() {
                     if (token != generation) return
@@ -324,6 +376,8 @@ class HotspotService : Service() {
     }
     fun stopHotspot() {
         generation++
+        ticker.removeCallbacks(health)
+        groupCheckPending = false
         ticker.removeCallbacks(retry)
         stopHttp()
         stopDns()
@@ -333,6 +387,9 @@ class HotspotService : Service() {
         checking = false
         diagnostics = "Not checked"
         if (ownsGroup) { channel?.let { runCatching { p2p?.removeGroup(it, null) } }; ownsGroup = false }
+        channel?.close()
+        channel = null
+        p2p = null
         reservation?.close()
         reservation = null
         ui = HotspotUi()
@@ -347,7 +404,9 @@ class HotspotService : Service() {
         val open = PendingIntent.getActivity(this, 2, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         startForeground(1, Notification.Builder(this, "hotspot").setSmallIcon(android.R.drawable.stat_sys_upload).setContentTitle("SwitchNest offline hotspot").setContentText("Local-only hotspot session; open app for status").setContentIntent(open).setOngoing(true).addAction(Notification.Action.Builder(null, "Stop", stop).build()).build())
         instance = this
+        if (ui.state == HotspotState.ACTIVE || ui.state == HotspotState.STARTING) return START_NOT_STICKY
         retries = 0
+        httpWanted = true
         direct = getSharedPreferences("hotspot", MODE_PRIVATE).getBoolean("direct", true)
         startHotspot()
         return START_NOT_STICKY
