@@ -173,7 +173,7 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
                 }
                 RetainedPage(tab == 1) {
                     Column(Modifier.fillMaxSize().padding(12.dp)) {
-                        key(hotspotIp, ip, port, hotspot.state) { FtpBrowserPanel(hotspotIp, ip, port.toIntOrNull() ?: 0, hotspot.state == HotspotState.ACTIVE) }
+                        key(hotspotIp, ip, port, hotspot.state) { FtpBrowserPanel(hotspotIp, ip, port.toIntOrNull() ?: 0, hotspot.state == HotspotState.ACTIVE, { address, number -> ip=address; port=number.toString() }, discover, checking) }
                     }
                 }
                 RetainedPage(tab == 2) {
