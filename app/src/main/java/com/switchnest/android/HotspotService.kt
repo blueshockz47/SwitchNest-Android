@@ -198,10 +198,12 @@ class HotspotService : Service() {
         if (parts.size != 4 || parts.any { it.isEmpty() || it.any { ch -> ch !in '0'..'9' } || (it.toIntOrNull() ?: -1) !in 0..255 }) { diagnostics = "Enter a valid IPv4 address"; return }
         val address = InetAddress.getByAddress(parts.map { it.toInt().toByte() }.toByteArray())
         if (!address.isSiteLocalAddress) { diagnostics = "Only private IPv4 addresses are supported"; return }
+        val iface = runCatching { candidates().singleOrNull() }.getOrNull()
+        if (iface == null || !HotspotDiscovery.hosts(iface.address.address, iface.networkPrefixLength.toInt()).any { it.contentEquals(address.address) }) { diagnostics = "FTP target must be a peer on the detected hotspot subnet"; return }
         checking = true
         val token = generation
         Thread {
-            val result = runCatching { Socket().use { it.connect(InetSocketAddress(address, 5000), 1500); it.soTimeout = 1500; val banner = ByteArray(3); java.io.DataInputStream(it.getInputStream()).readFully(banner); if (String(banner, Charsets.US_ASCII) == "220") "FTP service found at $ip:5000; device identity not verified" else "Port reachable, FTP banner not confirmed" } }.getOrElse { "FTP not confirmed at $ip:5000" }
+            val result = runCatching { Socket().use { it.bind(InetSocketAddress(iface.address, 0)); it.connect(InetSocketAddress(address, 5000), 1500); it.soTimeout = 1500; val banner = ByteArray(3); java.io.DataInputStream(it.getInputStream()).readFully(banner); if (String(banner, Charsets.US_ASCII) == "220") "FTP service found at $ip:5000; device identity not verified" else "Port reachable, FTP banner not confirmed" } }.getOrElse { "FTP not confirmed at $ip:5000" }
             ticker.post { if (token == generation && !destroyed) { diagnostics = result; checking = false } }
         }.start()
     }
