@@ -61,14 +61,16 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             val service = HotspotService.instance
-            MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF65E5AE), background = Color(0xFF10151E), surface = Color(0xFF1A2430))) {
-                Dashboard(service?.ui ?: if (error.isEmpty()) HotspotUi() else HotspotUi(HotspotState.ERROR, message = error), ::requestHotspot, ::stopHotspot, service?.diagnostics ?: "Not checked", service?.checking ?: false, { service?.checkNetwork() }, { ip, port -> service?.checkFtp(ip, port) }, service?.dnsStatus ?: "DNS stopped", { service?.startDns(it) }, { service?.stopDns() }, service?.detectedIp.orEmpty(), service?.hotspotIp.orEmpty(), { service?.discoverSwitch() }, { service?.detectHotspotIp() }, service?.httpStatus ?: "Local HTTP test stopped", { service?.resumeHttp() }, { service?.pauseHttp() })
+            val appearance = remember { getSharedPreferences("appearance", Context.MODE_PRIVATE) }
+            var themeMode by remember { mutableStateOf(runCatching { NestThemeMode.valueOf(appearance.getString("theme", "DARK").orEmpty()) }.getOrDefault(NestThemeMode.DARK)) }
+            SwitchNestTheme(themeMode) {
+                Dashboard(service?.ui ?: if (error.isEmpty()) HotspotUi() else HotspotUi(HotspotState.ERROR, message = error), ::requestHotspot, ::stopHotspot, service?.diagnostics ?: "Not checked", service?.checking ?: false, { service?.checkNetwork() }, { ip, port -> service?.checkFtp(ip, port) }, service?.dnsStatus ?: "DNS stopped", { service?.startDns(it) }, { service?.stopDns() }, service?.detectedIp.orEmpty(), service?.hotspotIp.orEmpty(), { service?.discoverSwitch() }, { service?.detectHotspotIp() }, service?.httpStatus ?: "Local HTTP test stopped", { service?.resumeHttp() }, { service?.pauseHttp() }, themeMode, { mode -> themeMode = mode; appearance.edit().putString("theme",mode.name).apply() })
             }
         }
     }
 }
 @Composable
-fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnostics: String, checking: Boolean, checkNetwork: () -> Unit, checkFtp: (String, Int) -> Unit, dnsStatus: String, startDns: (String) -> Unit, stopDns: () -> Unit, detectedIp: String, hotspotIp: String, discover: () -> Unit, detectHotspot: () -> Unit, httpStatus: String, startHttp: () -> Unit, stopHttp: () -> Unit) {
+fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnostics: String, checking: Boolean, checkNetwork: () -> Unit, checkFtp: (String, Int) -> Unit, dnsStatus: String, startDns: (String) -> Unit, stopDns: () -> Unit, detectedIp: String, hotspotIp: String, discover: () -> Unit, detectHotspot: () -> Unit, httpStatus: String, startHttp: () -> Unit, stopHttp: () -> Unit, themeMode: NestThemeMode, changeTheme: (NestThemeMode) -> Unit) {
     var ip by remember { mutableStateOf("") }
     var port by remember { mutableStateOf("1337") }
     val context = LocalContext.current
@@ -85,8 +87,30 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("SwitchNest", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
             Text("Android Edition • ${BuildConfig.VERSION_NAME}")
-            Text("Phase 4.0L • ${BuildConfig.GIT_COMMIT}")
-            Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp)) { Text("Connection status"); Text(hotspot.message) } }
+            Text("Phase 5.0A • ${BuildConfig.GIT_COMMIT}")
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Appearance", style = MaterialTheme.typography.titleMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        NestThemeMode.values().forEach { mode ->
+                            FilterChip(selected = themeMode == mode, onClick = { changeTheme(mode) }, label = { Text(mode.name.lowercase().replaceFirstChar { it.uppercase() }) })
+                        }
+                    }
+                }
+            }
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Connection status", style = MaterialTheme.typography.titleMedium)
+                    val statusColor = when(hotspot.state) {
+                        HotspotState.ACTIVE -> MaterialTheme.colorScheme.primary
+                        HotspotState.ERROR -> MaterialTheme.colorScheme.error
+                        HotspotState.STARTING -> MaterialTheme.colorScheme.tertiary
+                        HotspotState.OFF -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    Text(hotspot.state.name, color = statusColor, style = MaterialTheme.typography.labelLarge)
+                    Text(hotspot.message)
+                }
+            }
             OutlinedCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Offline Hotspot", style = MaterialTheme.typography.titleMedium)
