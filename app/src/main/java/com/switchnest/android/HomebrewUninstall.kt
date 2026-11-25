@@ -7,7 +7,7 @@ import java.util.UUID
 
 object HomebrewUninstall {
     fun candidates(record: InstallReceipt): List<InstalledFile> =
-        record.files.filter { it.path.endsWith(".nro",true) }.takeIf { HomebrewBackup.eligible(it) } ?: emptyList()
+        record.files.filter { !record.removed && it.path.endsWith(".nro",true) }.takeIf { HomebrewBackup.eligible(it) } ?: emptyList()
 
     fun remove(root: File, record: InstallReceipt, sourceIp: String, targetIp: String,
                port: Int, active: () -> Boolean, save: () -> Unit): String = FtpBrowser.exclusive {
