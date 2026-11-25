@@ -26,18 +26,18 @@ object HotspotDiscovery {
             val tasks = hosts(source.address, iface.networkPrefixLength.toInt()).map { raw ->
                 java.util.concurrent.Callable {
                     if (!active()) return@Callable null
-                    runCatching {
+                    listOf(1337, 5000).firstNotNullOfOrNull { port -> runCatching {
                         val target = InetAddress.getByAddress(raw)
                         Socket().use { socket ->
                             socket.bind(InetSocketAddress(source, 0))
-                            socket.connect(InetSocketAddress(target, 5000), 350)
+                            socket.connect(InetSocketAddress(target, port), 350)
                             socket.soTimeout = 500
                             val input = socket.getInputStream()
                             val banner = ByteArray(3)
                             java.io.DataInputStream(input).readFully(banner)
                             if (String(banner, Charsets.US_ASCII) == "220") target.hostAddress else null
                         }
-                    }.getOrNull()
+                    }.getOrNull() }
                 }
             }
             return pool.invokeAll(tasks, 25, TimeUnit.SECONDS).mapNotNull { runCatching { it.get() }.getOrNull() }
