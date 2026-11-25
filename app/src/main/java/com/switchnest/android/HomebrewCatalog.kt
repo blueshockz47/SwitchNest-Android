@@ -424,17 +424,48 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
             Text(if(snapshot.checked==0L) "No cached community refresh yet" else "Last refresh attempt: "+java.text.DateFormat.getDateTimeInstance().format(java.util.Date(snapshot.checked)),style=MaterialTheme.typography.bodySmall)
             Text("${visible.size} projects • ${discovered.entries.size} community listings")
             discovered.warnings.forEach { Text(it,style=MaterialTheme.typography.bodySmall) }
-            visible.forEach { entry ->
-                HorizontalDivider()
-                Text(entry.name, style = MaterialTheme.typography.titleSmall)
-                Text(entry.repository.ifBlank { "Repository not yet identified" } + " • " + entry.category + " • " + entry.source)
-                receipts.lastOrNull { it.repo.equals(entry.repository,true) }?.let { Text(if (it.removed) "Recorded removal: " + it.tag else "Recorded installation: " + it.tag + " • verify on console") }
-                Row {
-                    TextButton(enabled = HomebrewCatalog.validRepository(entry.repository), onClick = {
-                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/" + entry.repository))) }.onFailure { message = "No browser available" }
-                    }) { Text("Repository") }
-                    TextButton(onClick = { checkRelease(entry) }, enabled = HomebrewCatalog.validRepository(entry.repository) && !loading && download == null && install == null) { Text("Releases") }
-                    if (entry in custom) TextButton(onClick = { custom.remove(entry); save() }) { Text("Remove") }
+            val displayPrefs = remember { context.getSharedPreferences("catalog_display", android.content.Context.MODE_PRIVATE) }
+            var grid by remember { mutableStateOf(displayPrefs.getBoolean("grid",true)) }
+            var installedOnly by remember { mutableStateOf(false) }
+            val recorded = receipts.groupBy { it.repo.lowercase(java.util.Locale.ROOT) to it.target }.values.mapNotNull { it.lastOrNull() }.filter { !it.removed }.groupBy { it.repo.lowercase(java.util.Locale.ROOT) }
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected=grid,onClick={grid=true;displayPrefs.edit().putBoolean("grid",true).apply()},label={Text("Grid")})
+                FilterChip(selected=!grid,onClick={grid=false;displayPrefs.edit().putBoolean("grid",false).apply()},label={Text("List")})
+                FilterChip(selected=installedOnly,onClick={installedOnly=!installedOnly},label={Text("Installed")})
+            }
+            val shown=visible.filter { !installedOnly || recorded.containsKey(it.repository.lowercase(java.util.Locale.ROOT)) }
+            Text("${shown.size} matching projects",style=MaterialTheme.typography.labelMedium)
+            if(shown.isEmpty()) Text("No matching projects. Try another category or search.")
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val columns=if(grid) (maxWidth.value/150).toInt().coerceIn(1,5) else 1
+                Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                    shown.chunked(columns).forEach { group ->
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                            group.forEach { entry ->
+                                val key=entry.repository.lowercase(java.util.Locale.ROOT)
+                                val installed=recorded[key].orEmpty()
+                                val seen=CatalogSchedule.prefs(context).getString("seen:"+key,"").orEmpty()
+                                Card(Modifier.weight(1f),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerHigh)) {
+                                    Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                                        Surface(color=MaterialTheme.colorScheme.secondaryContainer,shape=MaterialTheme.shapes.medium) {
+                                            Text(entry.name.take(2).uppercase(java.util.Locale.ROOT),modifier=Modifier.padding(12.dp),style=MaterialTheme.typography.titleLarge)
+                                        }
+                                        Text(entry.name,style=MaterialTheme.typography.titleMedium,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                        Text(entry.category+" • "+entry.source,style=MaterialTheme.typography.labelSmall)
+                                        if(!grid) Text(entry.repository.ifBlank { "Repository not yet identified" },style=MaterialTheme.typography.bodySmall)
+                                        if(installed.isNotEmpty()) Text("Recorded installed",color=MaterialTheme.colorScheme.primary,style=MaterialTheme.typography.labelMedium)
+                                        if(installed.any { seen.isNotBlank() && it.tag!=seen }) Text("Release difference: "+seen,color=MaterialTheme.colorScheme.tertiary,style=MaterialTheme.typography.labelSmall)
+                                        TextButton(onClick={checkRelease(entry)},enabled=HomebrewCatalog.validRepository(entry.repository)&&!loading&&download==null&&install==null) { Text("Releases") }
+                                        TextButton(enabled=HomebrewCatalog.validRepository(entry.repository),onClick={
+                                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/"+entry.repository))) }.onFailure { message="No browser available" }
+                                        }) { Text("Repository") }
+                                        if(entry in custom) TextButton(onClick={custom.remove(entry);save()}) { Text("Remove") }
+                                    }
+                                }
+                            }
+                            repeat(columns-group.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
                 }
             }
             if (message.isNotEmpty()) Text(message)
