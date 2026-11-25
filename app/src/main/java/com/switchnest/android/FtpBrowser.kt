@@ -5,6 +5,11 @@ import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -323,11 +328,81 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
     pending?.let { (entry, upload) ->
         AlertDialog(onDismissRequest = { pending = null }, title = { Text(if (upload) "Upload file?" else "Download file?") }, text = { Text(entry.name + "\nExisting files will not be intentionally overwritten.") }, confirmButton = { TextButton(onClick = { pending = null; queue.clear(); queue.add(QueueItem(entry, upload)); transferBatch() }) { Text("Transfer") } }, dismissButton = { TextButton(onClick = { pending = null }) { Text("Cancel") } })
     }
-    OutlinedCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("FTP Manager", style = MaterialTheme.typography.titleMedium)
-            Text("File transfers • existing files protected")
-            monitor?.let { TransferMonitorPanel(it) }
+    var showQueue by remember { mutableStateOf(false) }
+    var storage by remember { mutableIntStateOf(0) }
+    Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+            Text("FTP Manager",style=MaterialTheme.typography.titleLarge,modifier=Modifier.weight(1f))
+            OutlinedButton(onClick={showQueue=true}) { Text("Queue (${queue.size})") }
+        }
+        monitor?.let { Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(8.dp)) { TransferMonitorPanel(it) } } }
+        Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+            FilterChip(selected=multi,onClick={if(!busy && queue.isEmpty()) multi=!multi},label={Text("Multi-select")},enabled=!busy && queue.isEmpty())
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick={bySize=!bySize}) { Text(if(bySize) "Sort: size" else "Sort: name") }
+        }
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            val wide = maxWidth >= 640.dp
+            val phonePanel: @Composable (Modifier) -> Unit = { modifier ->
+                OutlinedCard(modifier) { Column(Modifier.fillMaxSize().padding(8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+            Text("Phone files")
+            OutlinedTextField(value = localQuery, onValueChange = { localQuery = it }, label = { Text("Search phone files") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedButton(onClick = { picker.launch(null) }, enabled = !busy && queue.isEmpty() && results.isEmpty()) { Text("Choose folder") }
+            OutlinedButton(onClick = { localPath = localPath.dropLast(1) }, enabled = localPath.size > 1 && !busy && queue.isEmpty() && results.isEmpty()) { Text("Parent folder") }
+            Text(localStatus)
+            LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+            items(localVisible) { entry ->
+                TextButton(modifier=Modifier.fillMaxWidth(),onClick = { if (entry.directory) localPath = localPath + entry.id else if (multi) enqueue(entry, true) else pending = entry to true }, enabled = !busy && (if (entry.directory) queue.isEmpty() && results.isEmpty() else active && loadedPath == remotePath && (multi || queue.isEmpty()))) { Text(BrowserPresentation.label(entry, QueueItem(entry, true) in queue),maxLines=2,overflow=TextOverflow.Ellipsis) }
+            }
+            }
+            Text("${localVisible.size} files and folders",style=MaterialTheme.typography.bodySmall)
+
+                } }
+            }
+            val switchPanel: @Composable (Modifier) -> Unit = { modifier ->
+                OutlinedCard(modifier) { Column(Modifier.fillMaxSize().padding(8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+            Text("Switch 2 files")
+            OutlinedTextField(value = remoteQuery, onValueChange = { remoteQuery = it }, label = { Text("Search Switch files") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Text(remotePath)
+            Row {
+                OutlinedButton(onClick = { load(remotePath) }, enabled = active && !busy && targetIp.isNotBlank() && sourceIp.isNotBlank()) { Text("Connect / Refresh") }
+                TextButton(onClick = { load(remotePath.trimEnd('/').substringBeforeLast('/', "") + "/") }, enabled = !busy && remotePath != "/" && queue.isEmpty() && results.isEmpty()) { Text("Up") }
+            }
+            Text(status)
+            OutlinedButton(onClick = { selected = null; newName = ""; operation = "Create folder" }, enabled = active && !busy && loadedPath == remotePath && queue.isEmpty() && results.isEmpty()) { Text("New folder") }
+            LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+            items(remoteVisible) { entry ->
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                TextButton(modifier = Modifier.weight(1f), onClick = { if (entry.directory) load(remotePath.trimEnd('/') + "/" + entry.name + "/") else if (multi) enqueue(entry, false) else pending = entry to false }, enabled = !busy && (if (entry.directory) queue.isEmpty() && results.isEmpty() else tree != null && loadedPath == remotePath && (multi || queue.isEmpty()))) { Text(BrowserPresentation.label(entry, QueueItem(entry, false) in queue),maxLines=2,overflow=TextOverflow.Ellipsis) }
+                var menu by remember(entry) { mutableStateOf(false) }
+                Box {
+                    TextButton(onClick = { menu = true }, enabled = active && !busy && loadedPath == remotePath && queue.isEmpty() && results.isEmpty()) { Text("⋮") }
+                    DropdownMenu(expanded=menu,onDismissRequest={menu=false}) {
+                        DropdownMenuItem(text={Text("Rename")},onClick={menu=false;selected=entry;newName=entry.name;operation="Rename"})
+                        DropdownMenuItem(text={Text("Delete")},onClick={menu=false;selected=entry;operation="Delete"})
+                    }
+                }
+                }
+            }
+            }
+            Text("${remoteVisible.size} files and folders",style=MaterialTheme.typography.bodySmall)
+                } }
+            }
+            if(wide) Row(Modifier.fillMaxSize(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                phonePanel(Modifier.weight(1f).fillMaxHeight())
+                switchPanel(Modifier.weight(1f).fillMaxHeight())
+            } else Column(Modifier.fillMaxSize()) {
+                TabRow(selectedTabIndex=storage) {
+                    Tab(selected=storage==0,onClick={storage=0},text={Text("Phone")})
+                    Tab(selected=storage==1,onClick={storage=1},text={Text("Switch 2")})
+                }
+                if(storage==0) phonePanel(Modifier.weight(1f).fillMaxWidth()) else switchPanel(Modifier.weight(1f).fillMaxWidth())
+            }
+        }
+    }
+    if(showQueue) AlertDialog(onDismissRequest={showQueue=false},title={Text("Transfer queue")},text={
+        Column(Modifier.heightIn(max=420.dp).verticalScroll(rememberScrollState())) {
+
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Checkbox(checked = multi, onCheckedChange = { multi = it }, enabled = !busy && queue.isEmpty())
                 Text("Multi-select files")
@@ -356,41 +431,11 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
                 results.clear()
             }) { Text("Retry failed files") }
             if (!busy && (queue.isNotEmpty() || results.isNotEmpty())) TextButton(onClick = { queue.clear(); results.clear(); batchTotal = 0 }) { Text("Clear queue and history") }
-            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Text("Sort by: " + if (bySize) "Size" else "Name", Modifier.weight(1f))
-                TextButton(onClick = { bySize = !bySize }) { Text("Change") }
-            }
-            Text("Phone files")
-            OutlinedTextField(value = localQuery, onValueChange = { localQuery = it }, label = { Text("Search phone files") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedButton(onClick = { picker.launch(null) }, enabled = !busy && queue.isEmpty() && results.isEmpty()) { Text("Choose folder") }
-            OutlinedButton(onClick = { localPath = localPath.dropLast(1) }, enabled = localPath.size > 1 && !busy && queue.isEmpty() && results.isEmpty()) { Text("Parent folder") }
-            Text(localStatus)
-            localVisible.take(localLimit).forEach { entry ->
-                TextButton(onClick = { if (entry.directory) localPath = localPath + entry.id else if (multi) enqueue(entry, true) else pending = entry to true }, enabled = !busy && (if (entry.directory) queue.isEmpty() && results.isEmpty() else active && loadedPath == remotePath && (multi || queue.isEmpty()))) { Text(BrowserPresentation.label(entry, QueueItem(entry, true) in queue)) }
-            }
-            Text("Showing ${minOf(localLimit, localVisible.size)} of ${localVisible.size}")
-            if (localVisible.size > localLimit) TextButton(onClick = { localLimit += 50 }) { Text("Show more") }
-            HorizontalDivider()
-            Text("Switch 2 files")
-            OutlinedTextField(value = remoteQuery, onValueChange = { remoteQuery = it }, label = { Text("Search Switch files") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            Text(remotePath)
-            Row {
-                OutlinedButton(onClick = { load(remotePath) }, enabled = active && !busy && targetIp.isNotBlank() && sourceIp.isNotBlank()) { Text("Connect / Refresh") }
-                TextButton(onClick = { load(remotePath.trimEnd('/').substringBeforeLast('/', "") + "/") }, enabled = !busy && remotePath != "/" && queue.isEmpty() && results.isEmpty()) { Text("Up") }
-            }
-            Text(status)
-            OutlinedButton(onClick = { selected = null; newName = ""; operation = "Create folder" }, enabled = active && !busy && loadedPath == remotePath && queue.isEmpty() && results.isEmpty()) { Text("New folder") }
-            remoteVisible.take(remoteLimit).forEach { entry ->
-                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                TextButton(modifier = Modifier.weight(1f), onClick = { if (entry.directory) load(remotePath.trimEnd('/') + "/" + entry.name + "/") else if (multi) enqueue(entry, false) else pending = entry to false }, enabled = !busy && (if (entry.directory) queue.isEmpty() && results.isEmpty() else tree != null && loadedPath == remotePath && (multi || queue.isEmpty()))) { Text(BrowserPresentation.label(entry, QueueItem(entry, false) in queue)) }
-                TextButton(onClick = { selected = entry; newName = entry.name; operation = "Rename" }, enabled = active && !busy && loadedPath == remotePath && queue.isEmpty() && results.isEmpty()) { Text("Rename") }
-                TextButton(onClick = { selected = entry; operation = "Delete" }, enabled = active && !busy && loadedPath == remotePath && queue.isEmpty() && results.isEmpty()) { Text("Delete") }
-                }
-            }
-            Text("Showing ${minOf(remoteLimit, remoteVisible.size)} of ${remoteVisible.size}")
-            if (remoteVisible.size > remoteLimit) TextButton(onClick = { remoteLimit += 50 }) { Text("Show more") }
+
+
         }
-    }
+    },confirmButton={TextButton(onClick={showQueue=false}){Text("Close")}})
+
 }
 private object NetworkInterfaceLookup {
     fun find(address: InetAddress) = HotspotDiscovery.interfaces().firstOrNull { it.second.address == address }?.second
