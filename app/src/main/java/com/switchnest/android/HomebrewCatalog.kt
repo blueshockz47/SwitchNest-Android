@@ -47,6 +47,9 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
     var receipts by remember { mutableStateOf(runCatching { receiptStore.records() }.getOrDefault(emptyList())) }
     var stagedIdentity by remember { mutableStateOf<Triple<String,String,String>?>(null) }
     var confirmRemoval by remember { mutableStateOf<InstallReceipt?>(null) }
+    var showRecovery by remember { mutableStateOf(false) }
+    var backups by remember { mutableStateOf<List<RecoveryBackup>>(emptyList()) }
+    var recoveryChoice by remember { mutableStateOf<RecoveryBackup?>(null) }
     var showInstalled by remember { mutableStateOf(false) }
     var receiptBusy by remember { mutableStateOf(false) }
     var receiptStatus by remember { mutableStateOf("") }
@@ -198,6 +201,31 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
             }
         }) { Text("Remove") } }, dismissButton = { TextButton(onClick = { confirmRemoval = null }) { Text("Cancel") } })
     }
+    if (showRecovery && recoveryChoice == null) AlertDialog(onDismissRequest = { if (!receiptBusy) showRecovery = false }, title = { Text("Recovery manager") }, text = {
+        Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
+            Text("Only readable backup manifests are listed. Existing files will never be intentionally overwritten.")
+            if (receiptBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            Text(receiptStatus)
+            backups.forEach { backup ->
+                HorizontalDivider()
+                Text(backup.repo + " • " + backup.tag)
+                Text(backup.status + " • " + backup.files.size + " files")
+                Text(backup.directory.name + " • " + backup.target)
+                TextButton(enabled = !receiptBusy && active && backup.target == "$targetIp:$port",onClick = { recoveryChoice = backup }) { Text("Restore missing files") }
+            }
+        }
+    }, confirmButton = { TextButton(enabled = !receiptBusy,onClick = { showRecovery = false }) { Text("Close") } })
+    recoveryChoice?.let { backup ->
+        AlertDialog(onDismissRequest = { recoveryChoice = null },title = { Text("Restore backup?") },text = { Text("Confirm the correct console and close homebrew first. Existing different files block restoration. " + backup.repo + " " + backup.tag) },confirmButton = { TextButton(enabled = active && !receiptBusy,onClick = {
+            recoveryChoice = null
+            receiptBusy = true
+            val token = connectionToken
+            scope.launch {
+                receiptStatus = withContext(Dispatchers.IO) { runCatching { HomebrewRecovery.restore(backup,sourceIp,targetIp,port) { currentConnection == token } }.getOrElse { (it.message ?: "Recovery failed") + "; some missing files may already have been restored." } }
+                receiptBusy = false
+            }
+        }) { Text("Restore") } },dismissButton = { TextButton(onClick = { recoveryChoice = null }) { Text("Cancel") } })
+    }
     if (showInstalled && confirmRemoval == null) AlertDialog(onDismissRequest = { if (!receiptBusy) showInstalled = false }, title = { Text("Installation history") }, text = {
         Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
             Text("Records are local to this phone; they do not identify the console.")
@@ -317,6 +345,16 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Homebrew Manager", style = MaterialTheme.typography.titleMedium)
             Text("Repository catalog • compatibility and release assets not yet verified")
+            OutlinedButton(enabled = !receiptBusy && !loading && download == null && install == null,onClick = {
+                receiptStatus = ""
+                receiptBusy = true
+                showRecovery = true
+                scope.launch {
+                    backups = withContext(Dispatchers.IO) { runCatching { HomebrewRecovery.scan(java.io.File(context.filesDir,"homebrew-backups")) }.getOrDefault(emptyList()) }
+                    receiptStatus = if (backups.isEmpty()) "No readable backups found" else "${backups.size} backups found"
+                    receiptBusy = false
+                }
+            }) { Text("Recovery manager") }
             OutlinedButton(onClick = { receiptStatus = ""; showInstalled = true }, enabled = !loading && download == null && install == null) { Text("Installation history (" + receipts.size + ")") }
             OutlinedTextField(value = query, onValueChange = { query = it }, label = { Text("Search homebrew") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Row { listOf("All", "Emulators", "Utilities", "Custom").forEach { item ->
