@@ -17,7 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
 
-data class HomebrewEntry(val name: String, val repository: String, val category: String)
+data class HomebrewEntry(val name: String, val repository: String, val category: String, val source: String = "Curated")
 object HomebrewCatalog {
     val starter = listOf(
         HomebrewEntry("RetroArch", "NerdsMcGee/retroarch-s2", "Emulation"),
@@ -217,7 +217,10 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
     var name by remember { mutableStateOf("") }
     var repo by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
-    val entries = (HomebrewCatalog.starter + custom).distinctBy { it.repository.ifBlank { it.name }.lowercase(java.util.Locale.ROOT) }
+    var discovered by remember { mutableStateOf(CommunityDiscovery.Result(emptyList(),emptyList(),emptyList())) }
+    var discovering by remember { mutableStateOf(false) }
+    var showSources by remember { mutableStateOf(false) }
+    val entries = (HomebrewCatalog.starter + custom + discovered.entries).distinctBy { it.repository.ifBlank { it.name }.lowercase(java.util.Locale.ROOT) }
     val visible = HomebrewCatalog.filter(entries, query, category)
     confirmRemoval?.let { record ->
         AlertDialog(onDismissRequest = { confirmRemoval = null }, title = { Text("Remove recorded NRO files?") }, text = { Text("Close homebrew first and confirm the correct console. Verified NRO files will be renamed, not permanently deleted. Configurations and saves are left untouched. " + HomebrewUninstall.candidates(record).joinToString("\n") { it.path }) }, confirmButton = { TextButton(enabled = active && !receiptBusy,onClick = {
@@ -365,6 +368,13 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
         }, confirmButton = { TextButton(onClick = { if (historyMode) browseHistory(entry, historyPage) else checkRelease(entry, true) }, enabled = !loading && download == null && install == null) { Text("Refresh") } }, dismissButton = { TextButton(onClick = { releaseEntry = null }, enabled = !loading && download == null && install == null) { Text("Close") } })
         }
     }
+    if (showSources) AlertDialog(onDismissRequest={showSources=false},title={Text("Community discovery")},text={Column(Modifier.heightIn(max=400.dp).verticalScroll(rememberScrollState())) {
+        Text("BrewStore and i2zs listings are unverified. Reddit and Switch2Homebrew are browser-only discovery links.")
+        discovered.warnings.forEach { Text(it) }
+        TextButton(onClick={runCatching { context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(CommunityDiscovery.directory))) }}) { Text("Switch2Homebrew directory") }
+        TextButton(onClick={runCatching { context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://www.reddit.com/r/switch2hacks/"))) }}) { Text("r/switch2hacks") }
+        discovered.posts.forEach { post -> TextButton(onClick={runCatching { context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(post.url))) }}) { Text(post.title) } }
+    }},confirmButton={TextButton(onClick={showSources=false}){Text("Close")}})
     if (adding) AlertDialog(onDismissRequest = { adding = false }, title = { Text("Add GitHub repository") }, text = {
         Column {
             OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Display name") }, singleLine = true)
@@ -396,11 +406,24 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
                 /*TextButton(onClick = { category = item }) { Text(if (category == item) "✓ $item" else item) }*/
             } }
             OutlinedButton(onClick = { name = ""; repo = ""; adding = true }) { Text("Add repository") }
-            Text("${visible.size} projects")
+            Row {
+                OutlinedButton(enabled=!discovering,onClick={
+                    discovering=true
+                    scope.launch {
+                        val result=withContext(Dispatchers.IO) { runCatching { CommunityDiscovery.discover() } }
+                        result.onSuccess { discovered=it }.onFailure { message="Discovery failed" }
+                        discovering=false
+                    }
+                }) { Text(if(discovering) "Checking…" else "Refresh sources") }
+                TextButton(onClick={showSources=true}) { Text("Sources") }
+            }
+            if(discovering) LinearProgressIndicator(Modifier.fillMaxWidth())
+            Text("${visible.size} projects • ${discovered.entries.size} community listings")
+            discovered.warnings.forEach { Text(it,style=MaterialTheme.typography.bodySmall) }
             visible.forEach { entry ->
                 HorizontalDivider()
                 Text(entry.name, style = MaterialTheme.typography.titleSmall)
-                Text(entry.repository.ifBlank { "Repository not yet identified" } + " • " + entry.category)
+                Text(entry.repository.ifBlank { "Repository not yet identified" } + " • " + entry.category + " • " + entry.source)
                 receipts.lastOrNull { it.repo.equals(entry.repository,true) }?.let { Text(if (it.removed) "Recorded removal: " + it.tag else "Recorded installation: " + it.tag + " • verify on console") }
                 Row {
                     TextButton(enabled = HomebrewCatalog.validRepository(entry.repository), onClick = {
