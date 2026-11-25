@@ -357,16 +357,18 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             TextButton(onClick={bySize=!bySize}) { Text(if(bySize) "Sort: size" else "Sort: name") }
         }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-            val wide = maxWidth >= 640.dp
+            val wide = maxWidth >= 600.dp
             val phonePanel: @Composable (Modifier) -> Unit = { modifier ->
                 OutlinedCard(modifier) { Column(Modifier.fillMaxSize().padding(8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-            Text("Phone files")
+            Text("Phone files",style=MaterialTheme.typography.titleSmall)
             OutlinedTextField(value = localQuery, onValueChange = { localQuery = it }, label = { Text("Search phone files") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedButton(onClick = { picker.launch(null) }, enabled = !busy && queue.isEmpty() && results.isEmpty()) { Text("Choose folder") }
-            OutlinedButton(onClick = { localPath = localPath.dropLast(1) }, enabled = localPath.size > 1 && !busy && queue.isEmpty() && results.isEmpty()) { Text("Parent folder") }
-            Text(localStatus)
+            Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+            TextButton(onClick = { picker.launch(null) }, enabled = !busy && queue.isEmpty() && results.isEmpty()) { Text("Choose folder") }
+            TextButton(onClick = { localPath = localPath.dropLast(1) }, enabled = localPath.size > 1 && !busy && queue.isEmpty() && results.isEmpty()) { Text("Parent folder") }
+            }
+            Text(localStatus,style=MaterialTheme.typography.bodySmall)
             LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
-            items(localVisible) { entry ->
+            items(localVisible,key={it.id}) { entry ->
                 Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
                     Checkbox(checked=QueueItem(entry,true) in queue,onCheckedChange={enqueue(entry,true)},enabled=!busy && active && loadedPath==remotePath)
                     TextButton(modifier=Modifier.weight(1f),onClick={if(entry.directory) localPath=localPath+entry.id else if(multi || queue.isNotEmpty()) enqueue(entry,true) else pending=entry to true},enabled=!busy && (if(entry.directory) queue.isEmpty() && results.isEmpty() else active && loadedPath==remotePath)) {
@@ -381,17 +383,17 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             }
             val switchPanel: @Composable (Modifier) -> Unit = { modifier ->
                 OutlinedCard(modifier) { Column(Modifier.fillMaxSize().padding(8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-            Text("Switch 2 files")
+            Text("Switch 2 files",style=MaterialTheme.typography.titleSmall)
             OutlinedTextField(value = remoteQuery, onValueChange = { remoteQuery = it }, label = { Text("Search Switch files") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            Text(remotePath)
+            Text(remotePath,style=MaterialTheme.typography.bodySmall,maxLines=1,overflow=TextOverflow.Ellipsis)
             Row {
-                OutlinedButton(onClick = { load(remotePath) }, enabled = active && !busy && targetIp.isNotBlank() && sourceIp.isNotBlank()) { Text("Connect / Refresh") }
+                TextButton(onClick = { load(remotePath) }, enabled = active && !busy && targetIp.isNotBlank() && sourceIp.isNotBlank()) { Text("Refresh") }
                 TextButton(onClick = { load(FtpBrowser.parentPath(remotePath)) }, enabled = !busy && remotePath != "/" && queue.isEmpty() && results.isEmpty()) { Text("Up") }
+            TextButton(onClick = { selected = null; newName = ""; operation = "Create folder" }, enabled = active && !busy && loadedPath == remotePath && queue.isEmpty() && results.isEmpty()) { Text("New folder") }
             }
-            Text(status)
-            OutlinedButton(onClick = { selected = null; newName = ""; operation = "Create folder" }, enabled = active && !busy && loadedPath == remotePath && queue.isEmpty() && results.isEmpty()) { Text("New folder") }
+            Text(status,style=MaterialTheme.typography.bodySmall)
             LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
-            items(remoteVisible) { entry ->
+            items(remoteVisible,key={it.name}) { entry ->
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Checkbox(checked=QueueItem(entry,false) in queue,onCheckedChange={enqueue(entry,false)},enabled=!busy && tree!=null && loadedPath==remotePath)
                 TextButton(modifier = Modifier.weight(1f), onClick = { if (entry.directory) load(FtpBrowser.childPath(remotePath, entry.name)) else if (multi || queue.isNotEmpty()) enqueue(entry, false) else pending = entry to false }, enabled = !busy && (if (entry.directory) queue.isEmpty() && results.isEmpty() else tree != null && loadedPath == remotePath)) { Text(BrowserPresentation.label(entry, false),modifier=Modifier.fillMaxWidth(),maxLines=2,overflow=TextOverflow.Ellipsis) }
@@ -426,7 +428,7 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
 
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Checkbox(checked = multi, onCheckedChange = { multi = it }, enabled = !busy && queue.isEmpty())
-                Text("Multi-select files")
+                Text("Multi-select files and folders")
             }
             if (batchTotal > 0 && (busy || results.isNotEmpty())) {
                 Text("Batch: ${results.size} / $batchTotal processed")
