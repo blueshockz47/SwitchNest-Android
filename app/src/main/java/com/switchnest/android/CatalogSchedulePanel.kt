@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.dp
     val prefs=remember { CatalogSchedule.prefs(context) }
     var enabled by remember { mutableStateOf(prefs.getBoolean("enabled",false)) }
     var wifi by remember { mutableStateOf(prefs.getBoolean("wifi",true)) }
+    var prerelease by remember { mutableStateOf(prefs.getBoolean("prerelease",false)) }
     var permissionMessage by remember { mutableStateOf("") }
     val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         permissionMessage=if(granted) "Notifications allowed" else "Notifications denied; catalog checks still work"
@@ -30,7 +31,11 @@ import androidx.compose.ui.unit.dp
             Text("Unmetered Wi-Fi only",modifier=Modifier.weight(1f))
             Switch(checked=wifi,onCheckedChange={wifi=it;prefs.edit().putBoolean("wifi",it).apply();CatalogSchedule.configure(context)})
         }
-        Text("Stable releases only • up to 20 repositories per check • no automatic installs",style=MaterialTheme.typography.bodySmall)
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+            Text("Include prereleases",modifier=Modifier.weight(1f))
+            Switch(checked=prerelease,onCheckedChange={prerelease=it;prefs.edit().putBoolean("prerelease",it).apply()})
+        }
+        Text("Up to 20 repositories per check • no automatic installs",style=MaterialTheme.typography.bodySmall)
         if(permissionMessage.isNotBlank()) Text(permissionMessage)
         if(android.os.Build.VERSION.SDK_INT>=33) TextButton(onClick={permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)}) { Text("Allow update notifications") }
     }
