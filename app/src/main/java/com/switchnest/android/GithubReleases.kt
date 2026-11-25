@@ -5,7 +5,7 @@ import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 
 data class ReleaseAsset(val name: String, val size: Long, val url: String)
-data class HomebrewRelease(val tag: String, val published: String, val notes: String, val assets: List<ReleaseAsset>)
+data class HomebrewRelease(val tag: String, val published: String, val notes: String, val assets: List<ReleaseAsset>, val prerelease: Boolean = false)
 object GithubReleases {
     private data class Cached(val release: HomebrewRelease, val time: Long)
     private val cache = object : LinkedHashMap<String, Cached>(32, 0.75f, true) {
@@ -18,7 +18,18 @@ object GithubReleases {
         synchronized(this) {
             cache[key]?.let { if (!force && android.os.SystemClock.elapsedRealtime() - it.time < 600000) return it.release }
         }
-        val connection = URL("https://api.github.com/repos/$repo/releases/latest").openConnection() as HttpsURLConnection
+        val release = parse(request(repo, "/latest"))
+        synchronized(this) { cache[key] = Cached(release, android.os.SystemClock.elapsedRealtime()) }
+        return release
+    }
+    fun history(repo: String, page: Int): List<HomebrewRelease> {
+        require(page in 1..100)
+        val array = org.json.JSONArray(request(repo, "?per_page=10&page=$page"))
+        return (0 until array.length()).map { array.getJSONObject(it) }.filter { !it.optBoolean("draft") }.map { parse(it.toString()) }
+    }
+    private fun request(repo: String, suffix: String): String {
+        require(HomebrewCatalog.validRepository(repo))
+        val connection = URL("https://api.github.com/repos/$repo/releases$suffix").openConnection() as HttpsURLConnection
         connection.instanceFollowRedirects = false
         connection.connectTimeout = 8000
         connection.readTimeout = 12000
@@ -43,10 +54,13 @@ object GithubReleases {
                     bytes.write(buffer, 0, n)
                 }
             }
-            val release = parse(bytes.toString("UTF-8"))
-            synchronized(this) { cache[key] = Cached(release, android.os.SystemClock.elapsedRealtime()) }
-            return release
+            return bytes.toString("UTF-8")
         } finally { connection.disconnect() }
+    }
+    fun validAsset(repo: String, asset: ReleaseAsset): Boolean {
+        if (!HomebrewCatalog.validRepository(repo) || !FtpBrowser.validName(asset.name) || asset.size < 0 || !(asset.name.endsWith(".nro", true) || asset.name.endsWith(".zip", true))) return false
+        val uri = runCatching { java.net.URI(asset.url) }.getOrNull() ?: return false
+        return uri.scheme == "https" && uri.host == "github.com" && uri.userInfo == null && uri.port == -1 && uri.query == null && uri.fragment == null && uri.path.startsWith("/$repo/releases/download/", true) && uri.path.substringAfterLast("/") == asset.name && uri.path.split("/").none { it == "." || it == ".." }
     }
     fun parse(raw: String): HomebrewRelease {
         val json = JSONObject(raw)
@@ -61,6 +75,6 @@ object GithubReleases {
                 assets.add(ReleaseAsset(name, asset.optLong("size", -1), url))
             }
         }
-        return HomebrewRelease(json.getString("tag_name"), json.optString("published_at"), json.optString("body").take(20000), assets)
+        return HomebrewRelease(json.getString("tag_name"), json.optString("published_at"), json.optString("body").take(20000), assets, json.optBoolean("prerelease"))
     }
 }
