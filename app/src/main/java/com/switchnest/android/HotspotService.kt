@@ -12,6 +12,8 @@ class HotspotService : Service() {
             private set
     }
     private var destroyed = false
+    private var before = emptySet<String>()
+    private fun candidates() = HotspotDiscovery.candidates(before)
     private var retries = 0
     private val retry = Runnable { if (!destroyed && ui.state == HotspotState.ERROR) startHotspot() }
     private fun recover(message: String) {
@@ -33,7 +35,7 @@ class HotspotService : Service() {
         val token = generation
         diagnostics = "Searching hotspot for FTP servers..."
         Thread {
-            val result = runCatching { HotspotDiscovery.find { token == generation } }
+            val result = runCatching { HotspotDiscovery.find(candidates().singleOrNull() ?: error("Unique hotspot interface not identified")) { token == generation } }
             ticker.post {
                 if (token == generation && !destroyed) {
                     val found = result.getOrDefault(emptyList())
@@ -45,7 +47,7 @@ class HotspotService : Service() {
         }.start()
     }
     fun detectHotspotIp() {
-        hotspotIp = runCatching { HotspotDiscovery.candidates().singleOrNull()?.address?.hostAddress.orEmpty() }.getOrDefault("")
+        hotspotIp = runCatching { candidates().singleOrNull()?.address?.hostAddress.orEmpty() }.getOrDefault("")
         if (hotspotIp.isEmpty()) diagnostics = "Unique hotspot IPv4 not identified; automatic discovery unavailable"
     }
     var diagnostics by mutableStateOf("Not checked")
@@ -79,12 +81,12 @@ class HotspotService : Service() {
             val iface = NetworkInterface.getByInetAddress(address)
             require(iface != null && iface.isUp && !iface.isLoopback && address.isSiteLocalAddress)
             // Do not expose the resolver on an ordinary upstream interface.
-            require(iface.name.startsWith("ap") || iface.name.startsWith("swlan") || iface.name.startsWith("softap")) { "Hotspot interface cannot be confirmed" }
+            require(candidates().any { it.address == address }) { "Address not identified as a new hotspot interface: ${iface.name}" }
             val service = DnsService(address)
             service.start()
             dns = service
             refreshDns.run()
-        } catch (e: Exception) { dnsStatus = "DNS unavailable: ${e.message ?: e.javaClass.simpleName}" }
+        } catch (e: Exception) { dnsStatus = "DNS unavailable: ${e.javaClass.simpleName}: ${e.message.orEmpty()}" }
     }
     fun checkNetwork() {
         if (checking || ui.state != HotspotState.ACTIVE) return
@@ -92,8 +94,8 @@ class HotspotService : Service() {
         val token = generation
         Thread {
             val result = runCatching {
-                val addresses = NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }.flatMap { it.inetAddresses.toList() }.filterIsInstance<Inet4Address>().filter { it.isSiteLocalAddress }.map { it.hostAddress.orEmpty() }
-                val hotspot = HotspotDiscovery.candidates().singleOrNull()?.address?.hostAddress ?: "unconfirmed"
+                val addresses = HotspotDiscovery.interfaces().map { HotspotDiscovery.key(it) + if (HotspotDiscovery.key(it) in before) " (pre-existing)" else " (new)" }
+                val hotspot = candidates().singleOrNull()?.address?.hostAddress ?: "unconfirmed"
                 val port = runCatching { DatagramSocket(null).use { it.bind(InetSocketAddress(InetAddress.getLoopbackAddress(), 53)) } }.isSuccess
                 "Local-only API requested; client internet isolation requires external test.\nHotspot IPv4: $hotspot\nLocal IPv4 candidates: ${addresses.joinToString().ifEmpty { "none" }}\nUDP 53 loopback bind: ${if (port) "available" else "unavailable"}. Hotspot DNS routing not verified."
             }.getOrElse { "Diagnostics unavailable: ${it.javaClass.simpleName}" }
@@ -117,6 +119,7 @@ class HotspotService : Service() {
     fun startHotspot() {
         if (ui.state == HotspotState.STARTING || ui.state == HotspotState.ACTIVE) return
         ticker.removeCallbacks(retry)
+        before = try { HotspotDiscovery.interfaces().map { HotspotDiscovery.key(it) }.toSet() } catch (e: Exception) { ui = HotspotUi(HotspotState.ERROR, message = "Cannot inspect network interfaces"); return }
         val token = ++generation
         ui = HotspotUi(HotspotState.STARTING, message = "Starting local-only hotspot")
         try {
