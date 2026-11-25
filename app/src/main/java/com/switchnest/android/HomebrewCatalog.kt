@@ -10,6 +10,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 
 data class HomebrewEntry(val name: String, val repository: String, val category: String)
 object HomebrewCatalog {
@@ -26,6 +31,23 @@ object HomebrewCatalog {
 @Composable
 fun HomebrewManagerPanel() {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var releaseEntry by remember { mutableStateOf<HomebrewEntry?>(null) }
+    var release by remember { mutableStateOf<HomebrewRelease?>(null) }
+    var releaseError by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(false) }
+    fun checkRelease(entry: HomebrewEntry, force: Boolean = false) {
+        if (loading) return
+        releaseEntry = entry
+        release = GithubReleases.cached(entry.repository)
+        releaseError = ""
+        loading = true
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { GithubReleases.latest(entry.repository, force) } }
+            result.onSuccess { release = it }.onFailure { releaseError = it.message ?: "Connection failed" }
+            loading = false
+        }
+    }
     val prefs = remember { context.getSharedPreferences("homebrew_catalog", android.content.Context.MODE_PRIVATE) }
     val custom = remember {
         mutableStateListOf<HomebrewEntry>().apply {
@@ -52,6 +74,22 @@ fun HomebrewManagerPanel() {
     var message by remember { mutableStateOf("") }
     val entries = (HomebrewCatalog.starter + custom).distinctBy { it.repository.lowercase(java.util.Locale.ROOT) }
     val visible = HomebrewCatalog.filter(entries, query, category)
+    releaseEntry?.let { entry ->
+        AlertDialog(onDismissRequest = { if (!loading) releaseEntry = null }, title = { Text(entry.name + " releases") }, text = {
+            Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (releaseError.isNotEmpty()) Text(releaseError + if (release != null) " • Showing cached metadata" else "")
+                release?.let { info ->
+                    Text("Version: " + info.tag)
+                    Text("Published: " + info.published)
+                    Text("NRO / ZIP assets: " + info.assets.size)
+                    info.assets.forEach { asset -> Text(asset.name + " • " + BrowserPresentation.size(asset.size)) }
+                    Text("Release notes", style = MaterialTheme.typography.titleSmall)
+                    Text(info.notes.ifBlank { "No release notes" })
+                }
+            }
+        }, confirmButton = { TextButton(onClick = { checkRelease(entry, true) }, enabled = !loading) { Text("Refresh") } }, dismissButton = { TextButton(onClick = { releaseEntry = null }, enabled = !loading) { Text("Close") } })
+    }
     if (adding) AlertDialog(onDismissRequest = { adding = false }, title = { Text("Add GitHub repository") }, text = {
         Column {
             OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Display name") }, singleLine = true)
@@ -80,6 +118,7 @@ fun HomebrewManagerPanel() {
                     TextButton(onClick = {
                         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/" + entry.repository))) }.onFailure { message = "No browser available" }
                     }) { Text("Repository") }
+                    TextButton(onClick = { checkRelease(entry) }, enabled = !loading) { Text("Releases") }
                     if (entry in custom) TextButton(onClick = { custom.remove(entry); save() }) { Text("Remove") }
                 }
             }
