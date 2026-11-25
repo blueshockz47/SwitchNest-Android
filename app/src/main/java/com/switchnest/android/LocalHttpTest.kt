@@ -45,6 +45,7 @@ class LocalHttpTest(private val address: InetAddress, val port: Int = 8080) : Au
         socket.soTimeout = 500
         runCatching { repeat(4096) { if (System.nanoTime() >= deadline || input.read() < 0) return@runCatching } }
     }
+    fun isRunning() = running && !server.isClosed
     fun start() {
         require(address.isSiteLocalAddress)
         try {
