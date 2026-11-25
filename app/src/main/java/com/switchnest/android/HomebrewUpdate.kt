@@ -22,8 +22,8 @@ object HomebrewUpdate {
         fun checkActive() { progress.check(); check(active()) { "Hotspot changed" } }
         data class Change(val old: InstalledFile,val next: InstalledFile,val local: File,
                           val parked: String,val incoming: String,var parkedOk: Boolean = false,var installed: Boolean = false) {
-            val parent get() = old.path.substringBeforeLast('/')
-            val name get() = old.path.substringAfterLast('/')
+            val parent get() = this.old.path.substringBeforeLast('/')
+            val name get() = this.old.path.substringAfterLast('/')
         }
         val changes = next.files.filter { file -> old.files.first { it.path == file.path } != file }.map { file ->
             val id = UUID.randomUUID().toString()
