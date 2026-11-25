@@ -62,11 +62,11 @@ object HomebrewInstall {
             }
         }
         // Preflight every destination before uploading any file.
-        for ((_,path) in files) {
+        for ((parent, group) in files.groupBy { it.second.substringBeforeLast('/') }) {
             checkActive()
-            val parent = path.substringBeforeLast('/')
             ensureDirectory(parent)
-            check(FtpBrowser.list(source,target,port,parent).none { it.name.equals(path.substringAfterLast('/'),true) }) { "Destination exists: $path" }
+            val names = FtpBrowser.list(source,target,port,parent).map { it.name.lowercase(java.util.Locale.ROOT) }.toHashSet()
+            for ((_,path) in group) check(path.substringAfterLast('/').lowercase(java.util.Locale.ROOT) !in names) { "Destination exists: $path" }
         }
         for ((file,path) in files) {
             checkActive()
