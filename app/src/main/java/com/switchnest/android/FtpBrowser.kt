@@ -397,7 +397,7 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
                 }
             }
         }
-    },confirmButton={TextButton(onClick={showFavorites=false}){Text("Close")}}
+    },confirmButton={TextButton(onClick={showFavorites=false}){Text("Close")}})
     var storage by remember { mutableIntStateOf(0) }
     val viewPrefs = remember { context.getSharedPreferences("ftp_view",0) }
     var gridView by remember { mutableStateOf(viewPrefs.getBoolean("grid",true)) }
