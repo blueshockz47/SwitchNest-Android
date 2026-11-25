@@ -18,6 +18,26 @@ import kotlinx.coroutines.launch
 
 data class BrowserEntry(val name: String, val directory: Boolean, val size: Long, val id: String = "")
 
+class TransferMonitor(val name: String, val total: Long, val upload: Boolean) {
+    val bytes = java.util.concurrent.atomic.AtomicLong(0)
+    private val state = java.util.concurrent.atomic.AtomicInteger(0)
+    val started = android.os.SystemClock.elapsedRealtime()
+    val cancelled: Boolean get() = state.get() == 1
+    val cancellable: Boolean get() = state.get() == 0
+    fun cancel() { state.compareAndSet(0, 1) }
+    fun check() { if (cancelled) throw java.io.InterruptedIOException("Transfer cancelled") }
+    fun finalizeTransfer() { if (!state.compareAndSet(0, 2)) check() }
+    fun listener() = object : org.apache.commons.net.io.CopyStreamListener {
+        override fun bytesTransferred(event: org.apache.commons.net.io.CopyStreamEvent) {
+            bytesTransferred(event.totalBytesTransferred, event.bytesTransferred, event.streamSize)
+        }
+        override fun bytesTransferred(totalBytesTransferred: Long, bytesTransferred: Int, streamSize: Long) {
+            bytes.set(totalBytesTransferred)
+            check()
+        }
+    }
+}
+
 object FtpBrowser {
     fun validName(name: String) = name.isNotBlank() && name !in listOf(".", "..") && name.none { it == '/' || it == '\\' || it.isISOControl() }
     fun mutate(source: InetAddress, target: InetAddress, port: Int, path: String, operation: String, entry: BrowserEntry?, name: String) = session(source, target, port) { client ->
@@ -69,7 +89,7 @@ object FtpBrowser {
                 .map { BrowserEntry(it.name, it.isDirectory, it.size) }
                 .sortedWith(compareBy<BrowserEntry> { !it.directory }.thenBy { it.name.lowercase() })
     }
-    fun upload(source: InetAddress, target: InetAddress, port: Int, path: String, name: String, input: java.io.InputStream) = session(source, target, port) { client ->
+    fun upload(source: InetAddress, target: InetAddress, port: Int, path: String, name: String, input: java.io.InputStream, monitor: TransferMonitor) = session(source, target, port) { client ->
         require(name.isNotBlank() && name !in listOf(".", "..") && name.none { it == '/' || it == '\r' || it == '\n' || it == '\u0000' })
         val finalPath = path.trimEnd('/') + "/" + name
         val temp = path.trimEnd('/') + "/.switchnest-" + java.util.UUID.randomUUID() + ".part"
@@ -78,16 +98,22 @@ object FtpBrowser {
             check(client.replyCode in 200..299) { "Cannot verify destination" }
             check(files.none { it.name.equals(name, ignoreCase = true) }) { "Destination already exists; overwrite disabled" }
         }
+        monitor.check()
+        client.setCopyStreamListener(monitor.listener())
         ensureAbsent()
         var completed = false
         try {
             check(client.storeFile(temp, input)) { "Upload failed" }
+            client.setCopyStreamListener(null)
             ensureAbsent()
+            monitor.finalizeTransfer()
             check(client.rename(temp, finalPath)) { "Cannot finalize upload" }
             completed = true
-        } finally { if (!completed) runCatching { client.deleteFile(temp) } }
+        } finally { if (!completed) { runCatching { client.disconnect() }; runCatching { session(source, target, port) { cleanup -> cleanup.deleteFile(temp) } } } }
     }
-    fun download(source: InetAddress, target: InetAddress, port: Int, path: String, output: java.io.OutputStream) = session(source, target, port) { client ->
+    fun download(source: InetAddress, target: InetAddress, port: Int, path: String, output: java.io.OutputStream, monitor: TransferMonitor) = session(source, target, port) { client ->
+        monitor.check()
+        client.setCopyStreamListener(monitor.listener())
         check(client.retrieveFile(path, output)) { "Download failed" }
     }
 }
@@ -160,12 +186,16 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             busy = false
         }
     }
+    var monitor by remember { mutableStateOf<TransferMonitor?>(null) }
+    DisposableEffect(Unit) { onDispose { monitor?.cancel() } }
     fun transfer(entry: BrowserEntry, upload: Boolean) {
         if (!active || busy) return
         val root = tree ?: return
         val folder = localPath.lastOrNull() ?: return
         val path = remotePath
         busy = true
+        val task = TransferMonitor(entry.name, entry.size, upload)
+        monitor = task
         status = if (upload) "Uploading..." else "Downloading..."
         scope.launch {
             val result = withContext(Dispatchers.IO) { runCatching {
@@ -173,7 +203,7 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
                 val resolver = context.contentResolver
                 if (upload) {
                     val uri = DocumentsContract.buildDocumentUriUsingTree(root, entry.id)
-                    resolver.openInputStream(uri)?.use { FtpBrowser.upload(source, target, port, path, entry.name, it) } ?: error("Cannot open source")
+                    resolver.openInputStream(uri)?.use { FtpBrowser.upload(source, target, port, path, entry.name, it, task) } ?: error("Cannot open source")
                 } else {
                     require(entry.name.isNotBlank() && entry.name !in listOf(".", "..") && entry.name.none { it == '/' || it == '\r' || it == '\n' })
                     val children = DocumentsContract.buildChildDocumentsUriUsingTree(root, folder)
@@ -187,16 +217,18 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
                     val temp = DocumentsContract.createDocument(resolver, parent, "application/octet-stream", "switchnest-" + java.util.UUID.randomUUID() + ".part") ?: error("Cannot create temporary file")
                     var done = false
                     try {
-                        resolver.openOutputStream(temp, "w")?.use { FtpBrowser.download(source, target, port, path.trimEnd('/') + "/" + entry.name, it) } ?: error("Cannot open destination")
+                        resolver.openOutputStream(temp, "w")?.use { FtpBrowser.download(source, target, port, path.trimEnd('/') + "/" + entry.name, it, task) } ?: error("Cannot open destination")
+                        task.finalizeTransfer()
                         check(DocumentsContract.renameDocument(resolver, temp, entry.name) != null) { "Cannot finalize download" }
                         done = true
                     } finally { if (!done) runCatching { DocumentsContract.deleteDocument(resolver, temp) } }
                 }
             } }
+            monitor = null
             busy = false
             if (result.isSuccess) {
                 if (upload) load(path) else { localRefresh++; status = "Download completed" }
-            } else status = result.exceptionOrNull()?.message ?: "Transfer failed"
+            } else status = if (task.cancelled) "Transfer cancelled; temporary file cleanup attempted" else result.exceptionOrNull()?.message ?: "Transfer failed"
         }
     }
     var operation by remember { mutableStateOf("") }
@@ -235,6 +267,7 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("FTP Manager", style = MaterialTheme.typography.titleMedium)
             Text("File transfers • existing files protected")
+            monitor?.let { TransferMonitorPanel(it) }
             Text("Phone files")
             OutlinedButton(onClick = { picker.launch(null) }, enabled = !busy) { Text("Choose folder") }
             OutlinedButton(onClick = { localPath = localPath.dropLast(1) }, enabled = localPath.size > 1 && !busy) { Text("Parent folder") }
@@ -265,4 +298,34 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
 }
 private object NetworkInterfaceLookup {
     fun find(address: InetAddress) = HotspotDiscovery.interfaces().firstOrNull { it.second.address == address }?.second
+}
+
+@Composable
+private fun TransferMonitorPanel(task: TransferMonitor) {
+    var bytes by remember(task) { mutableLongStateOf(0L) }
+    var speed by remember(task) { mutableDoubleStateOf(0.0) }
+    var cancelling by remember(task) { mutableStateOf(false) }
+    var canCancel by remember(task) { mutableStateOf(true) }
+    LaunchedEffect(task) {
+        while (true) {
+            bytes = task.bytes.get()
+            speed = bytes * 1000.0 / (android.os.SystemClock.elapsedRealtime() - task.started).coerceAtLeast(1L)
+            canCancel = task.cancellable
+            kotlinx.coroutines.delay(250)
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text((if (task.upload) "Uploading: " else "Downloading: ") + task.name)
+        if (task.total > 0) {
+            val fraction = (bytes.toDouble() / task.total).coerceIn(0.0, 1.0)
+            LinearProgressIndicator(progress = { fraction.toFloat() }, modifier = Modifier.fillMaxWidth())
+            Text("${(fraction * 100).toInt()}% • $bytes / ${task.total} bytes")
+        } else {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            Text("$bytes bytes")
+        }
+        Text(String.format(java.util.Locale.US, "%.2f MiB/s (average)", speed / 1048576.0))
+        if (task.total > bytes && speed > 0) Text("ETA: ${((task.total - bytes) / speed).toLong()} s")
+        OutlinedButton(onClick = { task.cancel(); cancelling = task.cancelled }, enabled = canCancel && !cancelling) { Text(if (cancelling) "Cancelling..." else if (!canCancel) "Finalizing..." else "Cancel transfer") }
+    }
 }
