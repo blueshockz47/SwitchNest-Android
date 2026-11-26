@@ -64,6 +64,7 @@ class MainActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        NetworkRoutes.initialize(this)
         setContent {
             val service = HotspotService.instance
             val appearance = remember { getSharedPreferences("appearance", Context.MODE_PRIVATE) }
@@ -197,7 +198,7 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
                 Text("External SwitchNest Hotspot",style=MaterialTheme.typography.titleMedium)
                 Text(if(ftpActive) "Wi-Fi address: $externalIp" else "Connect to your PC SwitchNest Wi-Fi first.")
                 Text("Verify the PC hotspot blocks console internet access. Keep mobile data enabled for homebrew downloads.")
-                Text(externalMessage)
+                Text(if(ftpConnected) "FTP connected via Wi-Fi" else externalMessage)
             } }
             if(!external) Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth().padding(20.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)) {
