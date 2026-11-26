@@ -82,7 +82,9 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
     var reconnect by remember { mutableIntStateOf(0) }
     var discoveryRequested by remember { mutableStateOf(false) }
     val context = LocalContext.current
-    var external by rememberSaveable { mutableStateOf(false) }
+    val modePrefs=remember { context.getSharedPreferences("connection_mode",0) }
+    var external by remember { mutableStateOf(modePrefs.getBoolean("pc_hotspot",false)) }
+    var modeSettings by rememberSaveable { mutableStateOf(false) }
     var externalIp by remember { mutableStateOf("") }
     var externalChecking by remember { mutableStateOf(false) }
     var externalMessage by remember { mutableStateOf("") }
@@ -209,10 +211,6 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
             Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.TopCenter) {
                 RetainedPage(tab == 0) {
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=16.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected=!external,onClick={external=false},enabled=!center.running && !externalChecking,label={Text("Android hotspot")})
-                FilterChip(selected=external,onClick={external=true},enabled=hotspot.state==HotspotState.OFF && !center.running,label={Text("PC hotspot")})
-            }
             if(external) Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 Text("External SwitchNest Hotspot",style=MaterialTheme.typography.titleMedium)
                 Text(if(ftpActive) "Wi-Fi address: $externalIp" else "Connect to your PC SwitchNest Wi-Fi first.")
@@ -331,6 +329,19 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
                 } else Text("Stop the hotspot to change its configuration.")
             }
             Text("Connection and support",style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary)
+            SettingsSection("Advanced Settings",if(external) "PC Hotspot" else "Android Hotspot",modeSettings,{modeSettings=!modeSettings}) {
+                Text("Connection mode",style=MaterialTheme.typography.titleSmall)
+                val canChange=hotspot.state==HotspotState.OFF && !center.running && !externalChecking && !checking
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    RadioButton(selected=!external,enabled=canChange,onClick={external=false;modePrefs.edit().putBoolean("pc_hotspot",false).apply()})
+                    Column { Text("Android Hotspot");Text("Default · Use your phone as an offline hotspot.",style=MaterialTheme.typography.bodySmall) }
+                }
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    RadioButton(selected=external,enabled=canChange,onClick={external=true;modePrefs.edit().putBoolean("pc_hotspot",true).apply()})
+                    Column { Text("PC Hotspot");Text("Connect through SwitchNest AIO on your PC.",style=MaterialTheme.typography.bodySmall) }
+                }
+                if(!canChange) Text("Stop the hotspot and finish active transfers or discovery before changing mode.",style=MaterialTheme.typography.bodySmall)
+            }
             SettingsSection("Advanced diagnostics","Manual FTP and network tools",advanced,{advanced=!advanced}) {
                 Text(hotspot.message)
                 Text("Gateway: "+hotspotIp.ifEmpty { "Not detected" })
