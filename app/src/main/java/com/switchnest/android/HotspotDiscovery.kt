@@ -19,29 +19,30 @@ object HotspotDiscovery {
         val base = last and (256 - size)
         return (base + 1 until base + size - 1).filter { it != last }.map { n -> ip.clone().apply { this[3] = n.toByte() } }
     }
-    fun find(iface: InterfaceAddress, active: () -> Boolean): List<String> {
+    fun find(iface: InterfaceAddress, active: () -> Boolean): List<String> = findEndpoints(iface, active).map { it.first }.distinct()
+    fun findEndpoints(iface: InterfaceAddress, active: () -> Boolean): List<Pair<String, Int>> {
         val source = iface.address
-        val pool = Executors.newFixedThreadPool(24)
+        val network = NetworkRoutes.wifi(source)
+        val pool = Executors.newFixedThreadPool(16)
         try {
             val tasks = hosts(source.address, iface.networkPrefixLength.toInt()).map { raw ->
                 java.util.concurrent.Callable {
                     if (!active()) return@Callable null
                     listOf(1337, 5000).firstNotNullOfOrNull { port -> if (!active()) null else runCatching {
                         val target = InetAddress.getByAddress(raw)
-                        Socket().use { socket ->
-                            NetworkRoutes.wifi(source)?.bindSocket(socket)
+                        (network?.socketFactory?.createSocket() ?: Socket()).use { socket ->
                             socket.bind(InetSocketAddress(source, 0))
-                            socket.connect(InetSocketAddress(target, port), 350)
-                            socket.soTimeout = 500
+                            socket.connect(InetSocketAddress(target, port), 800)
+                            socket.soTimeout = 1200
                             val input = socket.getInputStream()
                             val banner = ByteArray(3)
                             java.io.DataInputStream(input).readFully(banner)
-                            if (String(banner, Charsets.US_ASCII) == "220") target.hostAddress else null
+                            if (String(banner, Charsets.US_ASCII) == "220") target.hostAddress?.let { it to port } else null
                         }
                     }.getOrNull() }
                 }
             }
-            return pool.invokeAll(tasks, 35, TimeUnit.SECONDS).mapNotNull { runCatching { it.get() }.getOrNull() }
+            return pool.invokeAll(tasks, 45, TimeUnit.SECONDS).mapNotNull { runCatching { it.get() }.getOrNull() }
         } finally { pool.shutdownNow() }
     }
 }
