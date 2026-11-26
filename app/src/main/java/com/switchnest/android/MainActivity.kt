@@ -107,12 +107,31 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
         if(externalChecking || !ftpActive) return
         externalChecking=true
         externalMessage="Searching Wi-Fi subnet..."
+        val sourceSnapshot=externalIp
+        val current=ip to (port.toIntOrNull() ?: 1337)
+        val prefs=context.getSharedPreferences("last_ftp",0)
+        val saved=prefs.getString("endpoint","").orEmpty()
         scope.launch {
-            val result=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { val iface=wifiAddress() ?: error("Wi-Fi interface unavailable"); HotspotDiscovery.find(iface) { true } } }
-            if(external) {
+            val result=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching {
+                val iface=wifiAddress() ?: error("Wi-Fi interface unavailable")
+                val source=iface.address
+                check(source.hostAddress==sourceSnapshot && NetworkRoutes.wifi(source)!=null) { "Wi-Fi network changed" }
+                val hosts=HotspotDiscovery.hosts(source.address,iface.networkPrefixLength.toInt()).map { java.net.InetAddress.getByAddress(it).hostAddress }.toSet()
+                fun verify(address:String, number:Int): Boolean = address in hosts && number in 1..65535 && runCatching {
+                    FtpBrowser.list(source,java.net.InetAddress.getByName(address),number,"/")
+                }.isSuccess
+                val cached=saved.substringBeforeLast(':',"") to (saved.substringAfterLast(':',"").toIntOrNull() ?: 1337)
+                val preferred=listOf(current,cached).distinct().firstOrNull { verify(it.first,it.second) }
+                if(preferred!=null) listOf(preferred) else HotspotDiscovery.findEndpoints(iface) { true }.filter { verify(it.first,it.second) }
+            } }
+            if(external && externalIp==sourceSnapshot) {
                 val found=result.getOrDefault(emptyList())
-                if(found.size==1) { ip=found.single();reconnect++;externalMessage="FTP candidate found; verifying login" }
-                else externalMessage=result.exceptionOrNull()?.message ?: if(found.isEmpty()) "No FTP server found" else "Multiple FTP servers found; enter IP manually"
+                if(found.size==1) {
+                    val (address,number)=found.single()
+                    ip=address;port=number.toString();reconnect++
+                    prefs.edit().putString("endpoint","$address:$number").apply()
+                    externalMessage="FTP login verified via Wi-Fi"
+                } else externalMessage=result.exceptionOrNull()?.message ?: if(found.isEmpty()) "No FTP server found" else "Multiple FTP servers found; enter IP manually"
             }
             externalChecking=false
         }
