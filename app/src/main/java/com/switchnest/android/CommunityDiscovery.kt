@@ -33,7 +33,7 @@ object CommunityDiscovery {
     private fun fetch(url:String):String {
         val u=URI(url)
         require(u.scheme=="https" && u.host in listOf("raw.githubusercontent.com","www.reddit.com") && u.userInfo==null && u.port==-1)
-        val c=URL(url).openConnection() as HttpsURLConnection
+        val c=NetworkRoutes.internet(URL(url)) as HttpsURLConnection
         c.instanceFollowRedirects=false
         c.connectTimeout=5000
         c.readTimeout=8000
