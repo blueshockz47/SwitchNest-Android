@@ -77,6 +77,9 @@ class MainActivity : ComponentActivity() {
 fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnostics: String, checking: Boolean, checkNetwork: () -> Unit, checkFtp: (String, Int) -> Unit, dnsStatus: String, startDns: (String) -> Unit, stopDns: () -> Unit, detectedIp: String, hotspotIp: String, discover: () -> Unit, detectHotspot: () -> Unit, httpStatus: String, startHttp: () -> Unit, stopHttp: () -> Unit, themeMode: NestThemeMode, changeTheme: (NestThemeMode) -> Unit) {
     var ip by remember { mutableStateOf("") }
     var port by remember { mutableStateOf("1337") }
+    var reconnect by remember { mutableIntStateOf(0) }
+    var discoveryRequested by remember { mutableStateOf(false) }
+    var ftpConnected by remember(hotspotIp,ip,port,hotspot.state) { mutableStateOf(false) }
     val context = LocalContext.current
     val center=remember { TransferCenterState(context.applicationContext) }
     val endpointPrefs=remember { context.getSharedPreferences("last_ftp",0) }
@@ -92,7 +95,7 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
         }
     },confirmButton={TextButton(onClick={showTransferHistory=false}) { Text("Close") }},dismissButton={TextButton(enabled=!center.running,onClick={center.clear()}) { Text("Clear history") }})
     LaunchedEffect(hotspotIp) { ip = "" }
-    LaunchedEffect(detectedIp) { if (detectedIp.isNotEmpty()) ip = detectedIp }
+    LaunchedEffect(checking,detectedIp,discoveryRequested) { if(discoveryRequested && !checking) { if(diagnostics.startsWith("FTP candidates:") && detectedIp.isNotBlank()) { ip=detectedIp; reconnect++ }; discoveryRequested=false } }
     LaunchedEffect(hotspot.state) { if (hotspot.state == HotspotState.ACTIVE) detectHotspot() else { ip = "" } }
     val prefs = context.getSharedPreferences("hotspot", Context.MODE_PRIVATE)
     var direct by remember { mutableStateOf(prefs.getBoolean("direct", true)) }
@@ -174,8 +177,10 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
                 Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     Text("Nintendo Switch 2",style=MaterialTheme.typography.titleLarge)
                     Text(if(ip.isBlank()) "Waiting for FTP discovery" else "FTP address: $ip:$port")
-                    Button(onClick=discover,enabled=hotspot.state==HotspotState.ACTIVE && !checking,modifier=Modifier.fillMaxWidth()) { Text(if(checking) "Checking…" else "Find My Switch IP") }
-                    Text("Start the FTP server on your Switch 2 first.",style=MaterialTheme.typography.bodySmall)
+                    Button(onClick={discoveryRequested=true;discover()},enabled=hotspot.state==HotspotState.ACTIVE && !checking && !center.running,modifier=Modifier.fillMaxWidth()) { Text(if(checking) "Checking…" else "Find My Switch IP") }
+                    Text("START THE FTP SERVER ON YOUR SWITCH 2 FIRST.",style=MaterialTheme.typography.bodySmall,color=Color(0xFFF5C66D),fontWeight=androidx.compose.ui.text.font.FontWeight.Bold)
+                    if(ftpConnected) Text("Connected to FTP server successfully",color=MaterialTheme.colorScheme.primary,style=MaterialTheme.typography.bodyMedium) else if(ip.isNotBlank()) Text("FTP connection not verified",color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
+                    if(!checking && diagnostics.startsWith("No FTP server found")) Text(diagnostics,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
                     TextButton(onClick={manual=!manual},enabled=!center.running) { Text(if(manual) "Hide manual connection" else "Enter IP manually") }
                     if(manual) {
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -192,6 +197,7 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
             OutlinedCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp)) {
                     TextButton(onClick={guide=!guide},modifier=Modifier.fillMaxWidth()) { Text(if(guide) "Hide connection guide" else "Connection guide") }
+                    Text("IMPORTANT! READ FIRST!",modifier=Modifier.fillMaxWidth(),textAlign=androidx.compose.ui.text.style.TextAlign.Center,color=Color(0xFFF5C66D),fontWeight=androidx.compose.ui.text.font.FontWeight.Bold,style=MaterialTheme.typography.labelMedium)
                     if(guide) {
                         Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
                             Text("1. Start SwitchNest Hotspot",style=MaterialTheme.typography.titleMedium)
@@ -229,12 +235,12 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
                 }
                 RetainedPage(tab == 1) {
                     Column(Modifier.fillMaxSize().padding(12.dp)) {
-                        key(hotspotIp, ip, port, hotspot.state) { FtpBrowserPanel(hotspotIp, ip, port.toIntOrNull() ?: 0, hotspot.state == HotspotState.ACTIVE, { address, number -> ip=address; port=number.toString() }, discover, checking, center) }
+                        key(hotspotIp, ip, port, hotspot.state) { FtpBrowserPanel(hotspotIp, ip, port.toIntOrNull() ?: 0, hotspot.state == HotspotState.ACTIVE, { address, number -> ip=address; port=number.toString() }, {discoveryRequested=true;discover()}, checking, center, {ftpConnected=it}, reconnect) }
                     }
                 }
                 RetainedPage(tab == 2) {
                     Column(Modifier.fillMaxSize().padding(16.dp)) {
-                        HomebrewManagerPanel(hotspotIp, ip, port.toIntOrNull() ?: 0, hotspot.state == HotspotState.ACTIVE)
+                        HomebrewManagerPanel(hotspotIp, ip, port.toIntOrNull() ?: 0, hotspot.state == HotspotState.ACTIVE && ftpConnected)
                     }
                 }
                 RetainedPage(tab == 3) {
