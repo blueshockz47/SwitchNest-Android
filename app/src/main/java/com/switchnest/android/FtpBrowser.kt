@@ -120,6 +120,7 @@ object FtpBrowser {
     @Synchronized private fun <T> session(source: InetAddress, target: InetAddress, port: Int, action: (FTPClient) -> T): T {
         require(source.isSiteLocalAddress && target.isSiteLocalAddress && port in 1..65535) { "FTP requires private IPv4 endpoints and a valid port" }
         val client = FTPClient()
+        NetworkRoutes.wifi(source)?.let { client.setSocketFactory(it.socketFactory) }
         client.bufferSize = 65536
         client.setPassiveLocalIPAddress(source)
         client.connectTimeout = 4000
