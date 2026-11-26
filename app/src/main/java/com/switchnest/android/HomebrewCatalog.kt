@@ -433,6 +433,7 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
             Column(verticalArrangement=Arrangement.spacedBy(2.dp)) {
                 OutlinedTextField(value=query,onValueChange={query=it},label={Text("Search homebrew")},singleLine=true,modifier=Modifier.fillMaxWidth(),trailingIcon={if(query.isNotEmpty()) TextButton(onClick={query=""}) { Text("Clear") }})
                 Row(Modifier.fillMaxWidth(),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) { Box { OutlinedButton(onClick={categoryMenu=true}) { Text(if(category=="All") "All categories ▾" else "$category ▾") }; DropdownMenu(expanded=categoryMenu,onDismissRequest={categoryMenu=false}) { (listOf("All")+entries.map { it.category }.distinct().sorted()).forEach { item -> DropdownMenuItem(text={Text(item)},onClick={category=item;categoryMenu=false}) } } }; Spacer(Modifier.weight(1f)); Text("${shown.size} matching projects",style=MaterialTheme.typography.labelMedium) }
+                Text("Connect to Switch 2 FTP before installing apps.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 if(toolsExpanded) {
                     CatalogSchedulePanel()
             OutlinedButton(enabled = !receiptBusy && !loading && download == null && install == null,onClick = {
