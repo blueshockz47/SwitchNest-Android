@@ -412,7 +412,7 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
     val shown=remember(visible,installedOnly,recorded) { visible.filter { !installedOnly || recorded.containsKey(it.repository.lowercase(java.util.Locale.ROOT)) } }
     var categoryMenu by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
-    Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) { Text("Homebrew Store + Manager",style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f)); TextButton(onClick={toolsExpanded=!toolsExpanded}) { Text("⋮") } }
+    Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) { NestPageTitle("Homebrew Store + Manager",Modifier.weight(1f)); TextButton(onClick={toolsExpanded=!toolsExpanded}) { Text("⋮") } }
     LazyVerticalGrid(columns=if(grid) GridCells.Adaptive(150.dp) else GridCells.Fixed(1),modifier=Modifier.weight(1f).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(6.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
         item(span={GridItemSpan(maxLineSpan)}) {
             Column(verticalArrangement=Arrangement.spacedBy(2.dp)) {
@@ -468,8 +468,8 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
             val key=entry.repository.lowercase(java.util.Locale.ROOT)
             val installed=recorded[key].orEmpty()
             val seen=CatalogSchedule.prefs(context).getString("latest:"+key,"").orEmpty()
-            Card(onClick={details=entry},colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerHigh)) {
-                Column(Modifier.padding(8.dp).heightIn(min=108.dp),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+            OutlinedCard(onClick={details=entry},colors=CardDefaults.outlinedCardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerHigh),border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)) {
+                Column(Modifier.fillMaxWidth().padding(10.dp).heightIn(min=108.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                     Surface(color=MaterialTheme.colorScheme.secondaryContainer,shape=MaterialTheme.shapes.medium) { HomebrewArtwork(entry) }
                     Text(entry.name,style=MaterialTheme.typography.titleMedium,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     Text(entry.category+" • "+entry.source,style=MaterialTheme.typography.labelSmall)
