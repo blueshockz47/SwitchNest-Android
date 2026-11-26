@@ -196,7 +196,7 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
     var local by remember { mutableStateOf(emptyList<BrowserEntry>()) }
     var localQuery by remember { mutableStateOf("") }
     var remoteQuery by remember { mutableStateOf("") }
-    var bySize by remember { mutableStateOf(false) }
+    val bySize = false
     val localVisible = remember(local, localQuery, bySize) { BrowserPresentation.entries(local, localQuery, bySize) }
     val remoteVisible = remember(remote, remoteQuery, bySize) { BrowserPresentation.entries(remote, remoteQuery, bySize) }
     var localStatus by remember { mutableStateOf("Choose a phone folder") }
@@ -248,6 +248,7 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             busy = false
         }
     }
+    LaunchedEffect(sourceIp,targetIp,port,active) { if(active && targetIp.isNotBlank() && port in 1..65535) load("/") }
     var folderProgress by remember { mutableStateOf("") }
     var monitor by remember { mutableStateOf<TransferMonitor?>(null) }
     var centerToken by remember { mutableLongStateOf(0L) }
@@ -470,22 +471,21 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
     var showProfiles by remember { mutableStateOf(false) }
     var showFavorites by remember { mutableStateOf(false) }
     val navigationAllowed = !busy && queue.isEmpty() && results.isEmpty() && pending==null && operation.isEmpty()
-    if(showProfiles) AlertDialog(onDismissRequest={showProfiles=false},title={Text("Saved connections")},text={
-        Column(Modifier.heightIn(max=360.dp).verticalScroll(rememberScrollState())) {
-            Text("Saved addresses may change. Verify your console before transferring.")
-            TextButton(enabled=navigationAllowed && active && !checking,onClick={showProfiles=false;discover()}) { Text("Find My Switch IP") }
-            TextButton(enabled=navigationAllowed && loadedPath==remotePath && port in 1..65535,onClick={
-                profiles=(listOf("$targetIp:$port")+profiles).distinct().take(20);bookmarks.edit().putStringSet("profiles",profiles.toSet()).apply()
-            }) { Text("Save current connection") }
-            profiles.forEach { profile ->
-                Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
-                    TextButton(modifier=Modifier.weight(1f),enabled=navigationAllowed && active,onClick={
-                        val address=profile.substringBefore(':');val number=profile.substringAfter(':').toIntOrNull()
-                        if(number!=null && number in 1..65535 && address.matches(Regex("[0-9.]{7,15}"))) {showProfiles=false;selectProfile(address,number)}
-                    }) { Text(profile) }
-                    TextButton(onClick={profiles=profiles-profile;bookmarks.edit().putStringSet("profiles",profiles.toSet()).apply()}) { Text("Remove") }
-                }
-            }
+    var addressInput by remember(showProfiles,targetIp) { mutableStateOf(targetIp) }
+    var portInput by remember(showProfiles,port) { mutableStateOf(if(port in 1..65535) port.toString() else "1337") }
+    val connectionLabel = if(!active || targetIp.isBlank()) "FTP Disconnected" else if(busy && loadedPath==null) "Connecting…" else if(loadedPath!=null) "FTP Connected" else "FTP Disconnected"
+    val connectionColor = if(connectionLabel=="FTP Connected") MaterialTheme.colorScheme.primary else if(connectionLabel=="Connecting…") MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.error
+    if(showProfiles) AlertDialog(onDismissRequest={showProfiles=false},title={Text("FTP Connection")},text={
+        Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            Text(connectionLabel,color=connectionColor)
+            OutlinedTextField(value=addressInput,onValueChange={addressInput=it},label={Text("Switch 2 IP address")},singleLine=true)
+            OutlinedTextField(value=portInput,onValueChange={portInput=it},label={Text("FTP port")},singleLine=true)
+            TextButton(enabled=navigationAllowed && active && !checking && !center.running,onClick={showProfiles=false;discover()}) { Text("Find My Switch IP") }
+            val number=portInput.toIntOrNull()
+            val parts=addressInput.trim().split('.')
+            val valid=parts.size==4 && parts.all { it.isNotEmpty() && it.all { c->c in '0'..'9' } && (it.toIntOrNull() ?: -1) in 0..255 }
+            Button(enabled=navigationAllowed && active && !center.running && valid && number!=null && number in 1..65535,onClick={showProfiles=false;if(addressInput.trim()==targetIp && number==port) load("/") else selectProfile(addressInput.trim(),number!!)}) { Text("Connect") }
+            OutlinedButton(enabled=navigationAllowed && !center.running && targetIp.isNotBlank(),onClick={showProfiles=false;loadedPath=null;remote=emptyList();selectProfile("",port)},colors=ButtonDefaults.outlinedButtonColors(contentColor=MaterialTheme.colorScheme.error)) { Text("Disconnect") }
         }
     },confirmButton={TextButton(onClick={showProfiles=false}){Text("Close")}})
     if(showFavorites) AlertDialog(onDismissRequest={showFavorites=false},title={Text("Switch 2 favorites")},text={
@@ -549,7 +549,7 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             if(queue.isNotEmpty() && !busy) TextButton(onClick={queue.clear()}) { Text("Clear") }
             Box { TextButton(onClick={toolsMenu=true}) { Text("⋮") }; DropdownMenu(expanded=toolsMenu,onDismissRequest={toolsMenu=false}) { DropdownMenuItem(text={Text("Transfer Center")},onClick={toolsMenu=false;showQueue=true}); DropdownMenuItem(text={Text("Connections")},enabled=navigationAllowed,onClick={toolsMenu=false;showProfiles=true}); DropdownMenuItem(text={Text("Favorites")},enabled=navigationAllowed,onClick={toolsMenu=false;showFavorites=true}) } }
             Spacer(Modifier.weight(1f))
-            TextButton(onClick={bySize=!bySize}) { Text(if(bySize) "Size" else "Name") }
+            Text(connectionLabel,color=connectionColor,style=MaterialTheme.typography.labelMedium,modifier=Modifier.weight(1f),maxLines=2)
             TextButton(onClick={gridView=!gridView;viewPrefs.edit().putBoolean("grid",gridView).apply()}) { Text(if(gridView) "List" else "Grid") }
         }
         if(queue.isNotEmpty() && !busy) {
@@ -560,9 +560,10 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             val wide = maxWidth >= 600.dp
             val phonePanel: @Composable (Modifier) -> Unit = { modifier ->
                 Surface(modifier) { Column(Modifier.fillMaxSize().padding(8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+            Button(onClick={picker.launch(null)},enabled=!busy && queue.isEmpty() && results.isEmpty(),modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)) { Text("Choose Folder") }
             OutlinedTextField(value = localQuery, onValueChange = { localQuery = it }, label = { Text("Search phone files") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-            TextButton(onClick = { picker.launch(null) }, enabled = !busy && queue.isEmpty() && results.isEmpty()) { Text("Folder") }
+            Text(localPath.lastOrNull()?.substringAfterLast(':')?.substringAfterLast('/') ?: "Choose a folder to browse your phone files",modifier=Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
             TextButton(onClick = { localPath = localPath.dropLast(1) }, enabled = localPath.size > 1 && !busy && queue.isEmpty() && results.isEmpty()) { Text("Up") }
             }
             if(local.isEmpty()) Text(localStatus,style=MaterialTheme.typography.bodySmall)
