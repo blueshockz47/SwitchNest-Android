@@ -159,9 +159,10 @@ object FtpBrowser {
         try {
             check(client.storeFile(temp, input)) { "Upload failed" }
             client.setCopyStreamListener(null)
-            if (monitor.total >= 0) {
+            run {
+                check(TransferIntegrity.matches(monitor.total,monitor.bytes.get())) { "Source size changed during upload" }
                 val uploaded = client.listFiles(temp)
-                check(client.replyCode in 200..299 && uploaded.size == 1 && uploaded[0].isFile && uploaded[0].size == monitor.total) { "Uploaded size verification failed" }
+                check(client.replyCode in 200..299 && uploaded.size == 1 && uploaded[0].isFile && uploaded[0].size == monitor.bytes.get()) { "Uploaded size verification failed" }
             }
             client.setCopyStreamListener(null)
             ensureAbsent()
@@ -176,7 +177,7 @@ object FtpBrowser {
         client.setCopyStreamListener(monitor.listener())
         check(client.retrieveFile(path, output)) { "Download failed" }
         monitor.check()
-        check(monitor.total < 0 || monitor.bytes.get() == monitor.total) { "Downloaded size mismatch" }
+        check(TransferIntegrity.matches(monitor.total,monitor.bytes.get())) { "Downloaded size mismatch" }
     }
 }
 
@@ -271,7 +272,7 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
     val batchHistory=center.history
     val endpointKey="$sourceIp:$targetIp:$port"
     fun transferBatch(destination:String?=null, sourceTree:Uri?=tree, phoneFolder:String?=localPath.lastOrNull()) {
-        if (!active || busy || queue.isEmpty() || queue.any { it.upload != queue.first().upload } || (destination==null && loadedPath != remotePath)) return
+        if (!active || busy || center.running || queue.isEmpty() || queue.any { it.upload != queue.first().upload } || (destination==null && loadedPath != remotePath)) return
         val root = sourceTree ?: return
         val folder = phoneFolder ?: return
         val path = destination ?: remotePath
@@ -304,7 +305,7 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
                     val uri = DocumentsContract.buildDocumentUriUsingTree(root, entry.id)
                     resolver.openInputStream(uri)?.use { FtpBrowser.upload(source, target, port, path, entry.name, it, task) } ?: error("Cannot open source")
                 } else {
-                    require(entry.name.isNotBlank() && entry.name !in listOf(".", "..") && entry.name.none { it == '/' || it == '\r' || it == '\n' })
+                    require(FtpBrowser.validName(entry.name))
                     val children = DocumentsContract.buildChildDocumentsUriUsingTree(root, folder)
                     val exists = resolver.query(children, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { cursor ->
                         var found = false
