@@ -548,7 +548,7 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             if(multi) TextButton(enabled=!busy,onClick={val upload=queue.firstOrNull()?.upload ?: (storage==0);val entries=if(upload) localVisible else remoteVisible; if(upload || (active && loadedPath==remotePath)){if(queue.size==entries.size && entries.all { QueueItem(it,upload) in queue }) queue.clear() else {queue.clear();queue.addAll(entries.map { QueueItem(it,upload) })}}}) { Text("Select all") }
             if(queue.isNotEmpty() && !busy) TextButton(onClick={queue.clear()}) { Text("Clear") }
             Box { TextButton(onClick={toolsMenu=true}) { Text("⋮") }; DropdownMenu(expanded=toolsMenu,onDismissRequest={toolsMenu=false}) { DropdownMenuItem(text={Text("Transfer Center")},onClick={toolsMenu=false;showQueue=true}); DropdownMenuItem(text={Text("Connections")},enabled=navigationAllowed,onClick={toolsMenu=false;showProfiles=true}); DropdownMenuItem(text={Text("Favorites")},enabled=navigationAllowed,onClick={toolsMenu=false;showFavorites=true}) } }
-            Spacer(Modifier.weight(1f))
+            TextButton(enabled=navigationAllowed && !center.running && !checking,onClick={if(connectionLabel=="FTP Connected"){loadedPath=null;remote=emptyList();selectProfile("",port)}else showProfiles=true}) { Text(if(connectionLabel=="FTP Connected") "Disconnect" else "Connect") }
             Text(connectionLabel,color=connectionColor,style=MaterialTheme.typography.labelMedium,modifier=Modifier.weight(1f),maxLines=2)
             TextButton(onClick={gridView=!gridView;viewPrefs.edit().putBoolean("grid",gridView).apply()}) { Text(if(gridView) "List" else "Grid") }
         }
