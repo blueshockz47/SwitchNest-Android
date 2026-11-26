@@ -18,6 +18,12 @@ class TransferCenterState(private val context:Context) {
         (0 until minOf(data.length(),20)).map { data.getString(it) }
     }.getOrDefault(emptyList()))
         private set
+    init {
+        if(prefs.getBoolean("in_progress",false)) {
+            history=(listOf("Previous transfer interrupted • verify destination files")+history).take(20)
+            prefs.edit().putString("history",JSONArray(history).toString()).remove("in_progress").apply()
+        }
+    }
     var running by mutableStateOf(false)
         private set
     var label by mutableStateOf("")
@@ -32,6 +38,7 @@ class TransferCenterState(private val context:Context) {
     fun open() { openRequest++ }
     fun begin(upload:Boolean,count:Int):Long {
         generation++;running=true;label=if(upload) "Uploading to Switch 2" else "Downloading to phone";done=0;total=count
+        prefs.edit().putBoolean("in_progress",true).apply()
         return generation
     }
     fun progress(token:Long,count:Int) { if(running && token==generation) done=count.coerceIn(0,total) }
@@ -40,7 +47,7 @@ class TransferCenterState(private val context:Context) {
         val summary=if(interrupted) "Transfer interrupted; verify destination files" else "$success completed • $failed unsuccessful"
         val date=java.text.DateFormat.getDateTimeInstance().format(java.util.Date())
         history=(listOf("$date • $label • $summary")+history).take(20)
-        prefs.edit().putString("history",JSONArray(history).toString()).apply()
+        prefs.edit().putString("history",JSONArray(history).toString()).remove("in_progress").apply()
         running=false
         notifyResult(summary)
     }
