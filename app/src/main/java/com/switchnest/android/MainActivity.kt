@@ -128,13 +128,13 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
     Scaffold(bottomBar = {
         NavigationBar {
             tabs.forEachIndexed { index, label ->
-                NavigationBarItem(selected = tab == index,onClick = { if(tab!=index) haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); tab = index },icon = { NestNavIcon(index) },label = { Text(label, maxLines = 1) })
+                NavigationBarItem(selected = tab == index,onClick = { if(tab!=index) haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); tab = index },icon = { NestNavIcon(index) },label = { Text(label, maxLines = 1,style=MaterialTheme.typography.labelMedium) },colors=NavigationBarItemDefaults.colors(indicatorColor=MaterialTheme.colorScheme.primaryContainer,selectedIconColor=MaterialTheme.colorScheme.primary,selectedTextColor=MaterialTheme.colorScheme.primary))
             }
         }
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             if(tab==0 || tab==3) Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-                Text(if(tab==0) "SwitchNest" else "Settings", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
+                NestPageTitle(if(tab==0) "SwitchNest" else "Settings")
                 if(tab==0) Text("Android Edition", style = MaterialTheme.typography.titleMedium)
             }
             androidx.compose.animation.AnimatedVisibility(visible=center.running) { Card(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=4.dp)) {
