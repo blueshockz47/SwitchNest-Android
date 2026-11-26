@@ -24,3 +24,29 @@ import androidx.compose.ui.unit.dp
         }
     }
 }
+
+@Composable fun NestStatusIcon(active:Boolean,error:Boolean) {
+    val color=if(error) androidx.compose.material3.MaterialTheme.colorScheme.error else if(active) androidx.compose.material3.MaterialTheme.colorScheme.primary else androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
+    Canvas(Modifier.size(56.dp)) {
+        val u=size.width/56f
+        drawCircle(color.copy(alpha=.12f))
+        for(radius in listOf(20f,13f,6f)) {
+            drawArc(color,225f,90f,false,Offset((28f-radius)*u,(35f-radius)*u),Size(radius*2*u,radius*2*u),style=Stroke(2.5f*u,cap=StrokeCap.Round))
+        }
+        drawCircle(color,2.5f*u,Offset(28f*u,35f*u))
+    }
+}
+@Composable fun NestChevron(expanded:Boolean) {
+    val angle=androidx.compose.animation.core.animateFloatAsState(if(expanded) 180f else 0f,label="Expand").value
+    val color=LocalContentColor.current
+    Canvas(Modifier.size(24.dp)) {
+        val u=size.width/24f
+        val rad=angle*Math.PI/180
+        fun point(x:Float,y:Float):Offset {
+            val a=x-12;val b=y-12
+            return Offset((12+a*kotlin.math.cos(rad)-b*kotlin.math.sin(rad)).toFloat()*u,(12+a*kotlin.math.sin(rad)+b*kotlin.math.cos(rad)).toFloat()*u)
+        }
+        drawLine(color,point(6f,9f),point(12f,15f),2*u,StrokeCap.Round)
+        drawLine(color,point(12f,15f),point(18f,9f),2*u,StrokeCap.Round)
+    }
+}
