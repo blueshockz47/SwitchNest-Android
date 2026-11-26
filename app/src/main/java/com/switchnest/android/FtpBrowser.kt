@@ -508,16 +508,17 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
     var storage by remember { mutableIntStateOf(0) }
     val viewPrefs = remember { context.getSharedPreferences("ftp_view",0) }
     var gridView by remember { mutableStateOf(viewPrefs.getBoolean("grid",true)) }
-    Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(2.dp)) {
         Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
             Text("FTP Manager",style=MaterialTheme.typography.titleLarge,modifier=Modifier.weight(1f))
             OutlinedButton(onClick={showQueue=true}) { Text(if(monitor!=null) "Transfers • ${results.size}/$batchTotal" else "Transfers (${queue.size})") }
         }
-        Row { TextButton(onClick={showProfiles=true},enabled=navigationAllowed) { Text("Connections") }; TextButton(onClick={showFavorites=true},enabled=navigationAllowed) { Text("Favorites") } }
+        var toolsMenu by remember { mutableStateOf(false) }
         monitor?.let { task -> Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(8.dp)) { Text(if(task.upload) "Uploading • "+task.name else "Downloading • "+task.name,maxLines=1,overflow=TextOverflow.Ellipsis); Text("${results.size} / $batchTotal processed"); TextButton(onClick={showQueue=true}) { Text("Open Transfer Center") } } } }
         Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
             FilterChip(selected=multi,onClick={if(!busy && queue.isEmpty()) multi=!multi},label={Text("Multi-select")},enabled=!busy && queue.isEmpty())
             if(queue.isNotEmpty() && !busy) TextButton(onClick={queue.clear();multi=false}) { Text("Clear") }
+            Box { TextButton(onClick={toolsMenu=true}) { Text("⋮") }; DropdownMenu(expanded=toolsMenu,onDismissRequest={toolsMenu=false}) { DropdownMenuItem(text={Text("Connections")},enabled=navigationAllowed,onClick={toolsMenu=false;showProfiles=true}); DropdownMenuItem(text={Text("Favorites")},enabled=navigationAllowed,onClick={toolsMenu=false;showFavorites=true}) } }
             Spacer(Modifier.weight(1f))
             TextButton(onClick={bySize=!bySize}) { Text(if(bySize) "Size" else "Name") }
             TextButton(onClick={gridView=!gridView;viewPrefs.edit().putBoolean("grid",gridView).apply()}) { Text(if(gridView) "List" else "Grid") }
@@ -530,17 +531,14 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             val wide = maxWidth >= 600.dp
             val phonePanel: @Composable (Modifier) -> Unit = { modifier ->
                 Surface(modifier) { Column(Modifier.fillMaxSize().padding(8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-            Text("Phone files",style=MaterialTheme.typography.titleSmall)
             OutlinedTextField(value = localQuery, onValueChange = { localQuery = it }, label = { Text("Search phone files") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-            TextButton(onClick = { picker.launch(null) }, enabled = !busy && queue.isEmpty() && results.isEmpty()) { Text("Choose folder") }
-            TextButton(onClick = { localPath = localPath.dropLast(1) }, enabled = localPath.size > 1 && !busy && queue.isEmpty() && results.isEmpty()) { Text("Parent folder") }
-            }
-            Row {
+            TextButton(onClick = { picker.launch(null) }, enabled = !busy && queue.isEmpty() && results.isEmpty()) { Text("Folder") }
+            TextButton(onClick = { localPath = localPath.dropLast(1) }, enabled = localPath.size > 1 && !busy && queue.isEmpty() && results.isEmpty()) { Text("Up") }
                 TextButton(enabled=!busy && active && tree!=null && results.isEmpty() && queue.all { it.upload } && localVisible.isNotEmpty(),onClick={queue.clear();queue.addAll(localVisible.map { QueueItem(it,true) })}) { Text("Select all") }
                 TextButton(enabled=!busy && active && results.isEmpty() && queue.isNotEmpty() && queue.all { it.upload },onClick={val entries=queue.map { it.entry };queue.clear();beginCopy(entries)}) { Text("Copy to…") }
             }
-            Text(localStatus,style=MaterialTheme.typography.bodySmall)
+            if(local.isEmpty()) Text(localStatus,style=MaterialTheme.typography.bodySmall)
             if(gridView) LazyVerticalGrid(columns=GridCells.Adaptive(100.dp),modifier=Modifier.weight(1f).fillMaxWidth()) {
                 items(localVisible,key={it.id}) { entry ->
                     Column(horizontalAlignment=androidx.compose.ui.Alignment.CenterHorizontally) {
@@ -567,13 +565,12 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
                 }
             }
             }
-            Text("${localVisible.size} files and folders",style=MaterialTheme.typography.bodySmall)
+            Text("${localVisible.size} items",style=MaterialTheme.typography.labelSmall)
 
                 } }
             }
             val switchPanel: @Composable (Modifier) -> Unit = { modifier ->
                 OutlinedCard(modifier) { Column(Modifier.fillMaxSize().padding(8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-            Text("Switch 2 files",style=MaterialTheme.typography.titleSmall)
             OutlinedTextField(value = remoteQuery, onValueChange = { remoteQuery = it }, label = { Text("Search Switch files") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Text(remotePath,style=MaterialTheme.typography.bodySmall,maxLines=1,overflow=TextOverflow.Ellipsis)
             Row {
