@@ -120,19 +120,20 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
         }
     },confirmButton={TextButton(enabled=valid && editable,onClick={prefs.edit().putBoolean("direct",direct).putString("ssid",ssid).putString("password",password).apply();setup=false;start()}) { Text("Save and start") }},dismissButton={TextButton(onClick={setup=false}) { Text("Cancel") }})
 
+    val haptics=androidx.compose.ui.platform.LocalHapticFeedback.current
     Scaffold(bottomBar = {
         NavigationBar {
             tabs.forEachIndexed { index, label ->
-                NavigationBarItem(selected = tab == index,onClick = { tab = index },icon = { NestNavIcon(index) },label = { Text(label, maxLines = 1) })
+                NavigationBarItem(selected = tab == index,onClick = { if(tab!=index) haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); tab = index },icon = { NestNavIcon(index) },label = { Text(label, maxLines = 1) })
             }
         }
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
-                Text("SwitchNest", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
+                Text("SwitchNest", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
                 Text(if (tab == 0) "Android Edition" else tabs[tab], style = MaterialTheme.typography.titleMedium)
             }
-            if(center.running) Card(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=4.dp)) {
+            androidx.compose.animation.AnimatedVisibility(visible=center.running) { Card(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=4.dp)) {
                 Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                     Text(center.label,style=MaterialTheme.typography.titleSmall)
                     LinearProgressIndicator(progress={center.done.toFloat()/center.total.coerceAtLeast(1)},modifier=Modifier.fillMaxWidth())
@@ -142,11 +143,13 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
                     }
                 }
             }
-            Box(Modifier.weight(1f).fillMaxWidth()) {
+            }
+            Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.TopCenter) {
                 RetainedPage(tab == 0) {
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=16.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth().padding(20.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                    NestStatusIcon(hotspot.state==HotspotState.ACTIVE,hotspot.state==HotspotState.ERROR)
                     Text("Offline Hotspot",style=MaterialTheme.typography.titleMedium)
                     Text(when(hotspot.state) { HotspotState.ACTIVE -> "Hotspot active"; HotspotState.STARTING -> "Starting hotspot…"; HotspotState.ERROR -> "Unable to start hotspot"; HotspotState.OFF -> "Hotspot stopped" },style=MaterialTheme.typography.headlineSmall,color=if(hotspot.state==HotspotState.ACTIVE) MaterialTheme.colorScheme.primary else if(hotspot.state==HotspotState.ERROR) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
                     if(hotspot.state==HotspotState.ACTIVE) {
@@ -155,7 +158,8 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
                         if(showCredentials) WifiCredentials(hotspot.ssid,hotspot.password)
                     }
                     if(hotspot.state==HotspotState.STARTING) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    Button(modifier=Modifier.fillMaxWidth(),onClick={
+                    Button(modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),onClick={
+                        haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                         if(!editable) stop() else if(!valid) setup=true else { prefs.edit().putBoolean("direct",direct).putString("ssid",ssid).putString("password",password).apply();start() }
                     }) { Text(if(editable) "Start Hotspot" else "Stop Hotspot") }
                     if(hotspot.state==HotspotState.ERROR) TextButton(onClick={tab=3;advanced=true}) { Text("Troubleshoot connection") }
@@ -263,7 +267,7 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
 // Hidden pages are not placed, so their ordinary controls cannot receive touches.
 @Composable
 private fun RetainedPage(visible: Boolean, content: @Composable () -> Unit) {
-    Layout(content = content, modifier = if (visible) Modifier.fillMaxSize() else Modifier.size(0.dp)) { measurables, constraints ->
+    Layout(content = content, modifier = if (visible) Modifier.widthIn(max=1000.dp).fillMaxSize() else Modifier.size(0.dp)) { measurables, constraints ->
         if (visible) {
             val children = measurables.map { it.measure(constraints) }
             layout(constraints.maxWidth,constraints.maxHeight) { children.forEach { it.placeRelative(0,0) } }
@@ -308,7 +312,7 @@ private fun SettingsSection(title:String,subtitle:String,expanded:Boolean,toggle
                         Text(title,style=MaterialTheme.typography.titleMedium)
                         Text(subtitle,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Text(if(expanded) "−" else "+",style=MaterialTheme.typography.titleLarge)
+                    NestChevron(expanded)
                 }
             }
             if(expanded) { HorizontalDivider();content() }
