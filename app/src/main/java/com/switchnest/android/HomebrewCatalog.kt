@@ -412,7 +412,8 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
     val shown=remember(visible,installedOnly,recorded) { visible.filter { !installedOnly || recorded.containsKey(it.repository.lowercase(java.util.Locale.ROOT)) } }
     LazyVerticalGrid(columns=if(grid) GridCells.Adaptive(150.dp) else GridCells.Fixed(1),modifier=Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
         item(span={GridItemSpan(maxLineSpan)}) {
-            Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement=Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) { Text("Homebrew Store + Manager",style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f)); TextButton(onClick={toolsExpanded=!toolsExpanded}) { Text("⋮") } }
                 OutlinedTextField(value=query,onValueChange={query=it},label={Text("Search homebrew")},singleLine=true,modifier=Modifier.fillMaxWidth(),trailingIcon={if(query.isNotEmpty()) TextButton(onClick={query=""}) { Text("Clear") }})
                 Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                     (listOf("All")+entries.map { it.category }.distinct().sorted()).forEach { item -> FilterChip(selected=category==item,onClick={category=item},label={Text(item)}) }
@@ -422,7 +423,6 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
                     FilterChip(selected=!grid,onClick={grid=false;displayPrefs.edit().putBoolean("grid",false).apply()},label={Text("List")})
                     FilterChip(selected=installedOnly,onClick={installedOnly=!installedOnly},label={Text("Installed")})
                 }
-                OutlinedButton(onClick={toolsExpanded=!toolsExpanded},modifier=Modifier.fillMaxWidth()) { Text(if(toolsExpanded) "Hide catalog tools" else "Catalog tools & recovery") }
                 if(toolsExpanded) {
                     CatalogSchedulePanel()
             OutlinedButton(enabled = !receiptBusy && !loading && download == null && install == null,onClick = {
@@ -468,14 +468,14 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
             val key=entry.repository.lowercase(java.util.Locale.ROOT)
             val installed=recorded[key].orEmpty()
             val seen=CatalogSchedule.prefs(context).getString("latest:"+key,"").orEmpty()
-            Card(colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerHigh)) {
-                Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+            Card(onClick={details=entry},colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerHigh)) {
+                Column(Modifier.padding(8.dp).heightIn(min=140.dp),verticalArrangement=Arrangement.spacedBy(3.dp)) {
                     Surface(color=MaterialTheme.colorScheme.secondaryContainer,shape=MaterialTheme.shapes.medium) { HomebrewArtwork(entry) }
                     Text(entry.name,style=MaterialTheme.typography.titleMedium,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     Text(entry.category+" • "+entry.source,style=MaterialTheme.typography.labelSmall)
                     if(installed.isNotEmpty()) Text("Recorded installed",color=MaterialTheme.colorScheme.primary,style=MaterialTheme.typography.labelMedium)
                     if(installed.any { seen.isNotBlank() && it.tag!=seen }) Text("Release differs: "+seen,color=MaterialTheme.colorScheme.tertiary,style=MaterialTheme.typography.labelSmall)
-                    Button(onClick={details=entry},modifier=Modifier.fillMaxWidth()) { Text("Details") }
+
                 }
             }
         }
