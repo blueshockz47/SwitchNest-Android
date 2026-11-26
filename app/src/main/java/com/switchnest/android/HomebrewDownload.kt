@@ -36,7 +36,7 @@ object HomebrewDownload {
             for (attempt in 0..5) {
                 progress.check()
                 check(allowedRedirect(url)) { "Untrusted download host" }
-                val connection = url.openConnection() as HttpsURLConnection
+                val connection = NetworkRoutes.internet(url) as HttpsURLConnection
                 connection.instanceFollowRedirects = false
                 connection.connectTimeout = 10000
                 connection.readTimeout = 15000
