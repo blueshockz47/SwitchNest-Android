@@ -25,6 +25,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.Constraints
@@ -79,8 +80,42 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
     var port by remember { mutableStateOf("1337") }
     var reconnect by remember { mutableIntStateOf(0) }
     var discoveryRequested by remember { mutableStateOf(false) }
-    var ftpConnected by remember(hotspotIp,ip,port,hotspot.state) { mutableStateOf(false) }
     val context = LocalContext.current
+    var external by rememberSaveable { mutableStateOf(false) }
+    var externalIp by remember { mutableStateOf("") }
+    var externalChecking by remember { mutableStateOf(false) }
+    var externalMessage by remember { mutableStateOf("") }
+    val scope=rememberCoroutineScope()
+    val cm=remember { context.getSystemService(android.net.ConnectivityManager::class.java) }
+    fun wifiAddress(): java.net.InterfaceAddress? {
+        val addresses=cm.allNetworks.filter { cm.getNetworkCapabilities(it)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)==true }.flatMap { cm.getLinkProperties(it)?.linkAddresses.orEmpty() }.filter { it.address is Inet4Address && it.address.isSiteLocalAddress && it.prefixLength in 24..30 }
+        val address=addresses.singleOrNull() ?: return null
+        return HotspotDiscovery.interfaces().map { it.second }.singleOrNull { it.address==address.address && it.networkPrefixLength.toInt()==address.prefixLength }
+    }
+    LaunchedEffect(external) {
+        while(external) {
+            externalIp=runCatching { wifiAddress()?.address?.hostAddress.orEmpty() }.getOrDefault("")
+            kotlinx.coroutines.delay(2000)
+        }
+    }
+    val ftpSource=if(external) externalIp else hotspotIp
+    val ftpActive=if(external) externalIp.isNotBlank() && hotspot.state==HotspotState.OFF else hotspot.state==HotspotState.ACTIVE
+    var ftpConnected by remember(ftpSource,ip,port,ftpActive) { mutableStateOf(false) }
+    fun findFtp() {
+        if(!external) { discoveryRequested=true;discover();return }
+        if(externalChecking || !ftpActive) return
+        externalChecking=true
+        externalMessage="Searching Wi-Fi subnet..."
+        scope.launch {
+            val result=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { val iface=wifiAddress() ?: error("Wi-Fi interface unavailable"); HotspotDiscovery.find(iface) { true } } }
+            if(external) {
+                val found=result.getOrDefault(emptyList())
+                if(found.size==1) { ip=found.single();reconnect++;externalMessage="FTP candidate found; verifying login" }
+                else externalMessage=result.exceptionOrNull()?.message ?: if(found.isEmpty()) "No FTP server found" else "Multiple FTP servers found; enter IP manually"
+            }
+            externalChecking=false
+        }
+    }
     val center=remember { TransferCenterState(context.applicationContext) }
     val endpointPrefs=remember { context.getSharedPreferences("last_ftp",0) }
     var manual by rememberSaveable { mutableStateOf(false) }
@@ -94,9 +129,9 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
             center.history.forEach { Text(it,style=MaterialTheme.typography.bodySmall);HorizontalDivider() }
         }
     },confirmButton={TextButton(onClick={showTransferHistory=false}) { Text("Close") }},dismissButton={TextButton(enabled=!center.running,onClick={center.clear()}) { Text("Clear history") }})
-    LaunchedEffect(hotspotIp) { ip = "" }
+    LaunchedEffect(ftpSource,external) { ip = "" }
     LaunchedEffect(checking,detectedIp,discoveryRequested) { if(discoveryRequested && !checking) { if(diagnostics.startsWith("FTP candidates:") && detectedIp.isNotBlank()) { ip=detectedIp; reconnect++ }; discoveryRequested=false } }
-    LaunchedEffect(hotspot.state) { if (hotspot.state == HotspotState.ACTIVE) detectHotspot() else { ip = "" } }
+    LaunchedEffect(hotspot.state) { if (hotspot.state == HotspotState.ACTIVE) detectHotspot() else if(!external) { ip = "" } }
     val prefs = context.getSharedPreferences("hotspot", Context.MODE_PRIVATE)
     var direct by remember { mutableStateOf(prefs.getBoolean("direct", true)) }
     var ssid by remember { mutableStateOf(prefs.getString("ssid", "DIRECT-SN-SwitchNest").orEmpty()) }
@@ -154,7 +189,17 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
             Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.TopCenter) {
                 RetainedPage(tab == 0) {
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=16.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-            Card(Modifier.fillMaxWidth()) {
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected=!external,onClick={external=false},enabled=!center.running && !externalChecking,label={Text("Android hotspot")})
+                FilterChip(selected=external,onClick={external=true},enabled=hotspot.state==HotspotState.OFF && !center.running,label={Text("PC hotspot")})
+            }
+            if(external) Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                Text("External SwitchNest Hotspot",style=MaterialTheme.typography.titleMedium)
+                Text(if(ftpActive) "Wi-Fi address: $externalIp" else "Connect to your PC SwitchNest Wi-Fi first.")
+                Text("Verify the PC hotspot blocks console internet access. Keep mobile data enabled for homebrew downloads.")
+                Text(externalMessage)
+            } }
+            if(!external) Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth().padding(20.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)) {
                     NestStatusIcon(hotspot.state==HotspotState.ACTIVE,hotspot.state==HotspotState.ERROR)
                     Text("Offline Hotspot",style=MaterialTheme.typography.titleMedium)
@@ -177,7 +222,7 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
                 Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     Text("Nintendo Switch 2",style=MaterialTheme.typography.titleLarge)
                     Text(if(ip.isBlank()) "Waiting for FTP discovery" else "FTP address: $ip:$port")
-                    Button(onClick={discoveryRequested=true;discover()},enabled=hotspot.state==HotspotState.ACTIVE && !checking && !center.running,modifier=Modifier.fillMaxWidth()) { Text(if(checking) "Checking…" else "Find My Switch IP") }
+                    Button(onClick={findFtp()},enabled=ftpActive && !checking && !externalChecking && !center.running,modifier=Modifier.fillMaxWidth()) { Text(if(checking || externalChecking) "Checking…" else "Find My Switch IP") }
                     Text("START THE FTP SERVER ON YOUR SWITCH 2 FIRST.",style=MaterialTheme.typography.bodySmall,color=Color(0xFFF5C66D),fontWeight=androidx.compose.ui.text.font.FontWeight.Bold)
                     if(ftpConnected) Text("Connected to FTP server successfully",color=MaterialTheme.colorScheme.primary,style=MaterialTheme.typography.bodyMedium) else if(ip.isNotBlank()) Text("FTP connection not verified",color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
                     if(!checking && diagnostics.startsWith("No FTP server found")) Text(diagnostics,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
@@ -188,10 +233,10 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
                             OutlinedTextField(value=port,onValueChange={port=it},label={Text("Port")},singleLine=true,modifier=Modifier.weight(1f),enabled=!checking && !center.running)
                         }
                         TextButton(enabled=!checking && !center.running && endpointPrefs.contains("endpoint"),onClick={val saved=endpointPrefs.getString("endpoint","").orEmpty();ip=saved.substringBefore(":");port=saved.substringAfter(":","1337")}) { Text("Use last successful address") }
-                        OutlinedButton(enabled=hotspot.state==HotspotState.ACTIVE && !checking && !center.running && ip.isNotBlank() && (port.toIntOrNull() ?: 0) in 1..65535,onClick={requestedEndpoint="$ip:$port";checkFtp(ip,port.toIntOrNull() ?: 0)}) { Text("Check FTP connection") }
+                        OutlinedButton(enabled=ftpActive && !checking && !externalChecking && !center.running && ip.isNotBlank() && (port.toIntOrNull() ?: 0) in 1..65535,onClick={if(external) reconnect++ else {requestedEndpoint="$ip:$port";checkFtp(ip,port.toIntOrNull() ?: 0)}}) { Text("Check FTP connection") }
                         Text(diagnostics,style=MaterialTheme.typography.bodySmall)
                     }
-                    if(ip.isNotBlank() && hotspot.state==HotspotState.ACTIVE) OutlinedButton(onClick={tab=1},modifier=Modifier.fillMaxWidth()) { Text("Open FTP Manager") }
+                    if(ip.isNotBlank() && ftpActive) OutlinedButton(onClick={tab=1},modifier=Modifier.fillMaxWidth()) { Text("Open FTP Manager") }
                 }
             }
             OutlinedCard(Modifier.fillMaxWidth()) {
@@ -235,12 +280,12 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
                 }
                 RetainedPage(tab == 1) {
                     Column(Modifier.fillMaxSize().padding(12.dp)) {
-                        key(hotspotIp, ip, port, hotspot.state) { FtpBrowserPanel(hotspotIp, ip, port.toIntOrNull() ?: 0, hotspot.state == HotspotState.ACTIVE, { address, number -> ip=address; port=number.toString() }, {discoveryRequested=true;discover()}, checking, center, {ftpConnected=it}, reconnect) }
+                        key(ftpSource, ip, port, ftpActive) { FtpBrowserPanel(ftpSource, ip, port.toIntOrNull() ?: 0, ftpActive, { address, number -> ip=address; port=number.toString() }, {findFtp()}, checking || externalChecking, center, {ftpConnected=it}, reconnect) }
                     }
                 }
                 RetainedPage(tab == 2) {
                     Column(Modifier.fillMaxSize().padding(16.dp)) {
-                        HomebrewManagerPanel(hotspotIp, ip, port.toIntOrNull() ?: 0, hotspot.state == HotspotState.ACTIVE && ftpConnected)
+                        HomebrewManagerPanel(ftpSource, ip, port.toIntOrNull() ?: 0, ftpActive && ftpConnected)
                     }
                 }
                 RetainedPage(tab == 3) {
