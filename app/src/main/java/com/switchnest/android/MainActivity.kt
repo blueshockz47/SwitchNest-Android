@@ -193,10 +193,35 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
                 Column(Modifier.padding(12.dp)) {
                     TextButton(onClick={guide=!guide},modifier=Modifier.fillMaxWidth()) { Text(if(guide) "Hide connection guide" else "Connection guide") }
                     if(guide) {
-                        Text("1. Start the hotspot and verify that a test client cannot access the internet.")
-                        Text("2. Connect your Switch 2 to the Wi-Fi network. Set IP and DNS to Automatic, Proxy On, server "+hotspotIp.ifEmpty { "(start hotspot first)" }+", port 8080, authentication Off.")
-                        TextButton(enabled=hotspotIp.isNotEmpty(),onClick={context.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("Proxy IP",hotspotIp))}) { Text("Copy proxy IP") }
-                        Text("3. Start the FTP server on your Switch 2 and tap Find My Switch IP.")
+                        Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                            Text("1. Start SwitchNest Hotspot",style=MaterialTheme.typography.titleMedium)
+                            Text("Start the offline hotspot and verify that a test device cannot access the internet.")
+                            HorizontalDivider()
+                            Text("2. Connect your Switch 2",style=MaterialTheme.typography.titleMedium)
+                            Text("Open System Settings → Internet → Internet Settings. Select your SwitchNest Wi-Fi network and enter its password.")
+                            Text("The first connection test may fail. Continue until you see Change Settings (network settings).",color=MaterialTheme.colorScheme.tertiary)
+                            HorizontalDivider()
+                            Text("3. Configure network settings",style=MaterialTheme.typography.titleMedium)
+                            Text("Select Change Settings and enter these values:")
+                            Card(Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                                    listOf("IP address" to "Automatic","DNS" to "Automatic","Proxy settings" to "On","Server" to hotspotIp.ifEmpty { "Start hotspot first" },"Port" to "8080","Authentication" to "Off").forEach { (label,value) ->
+                                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                                            Text(label,Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
+                                            Text(value,color=MaterialTheme.colorScheme.primary,style=MaterialTheme.typography.bodyMedium)
+                                        }
+                                    }
+                                    TextButton(enabled=hotspotIp.isNotEmpty(),modifier=Modifier.fillMaxWidth(),onClick={context.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("Proxy IP",hotspotIp))}) { Text("Copy proxy IP") }
+                                }
+                            }
+                            Text("Save your settings and reconnect.")
+                            HorizontalDivider()
+                            Text("4. Start FTP server",style=MaterialTheme.typography.titleMedium)
+                            Text("Launch the FTP server on your Switch 2, then tap Find My Switch IP or enter the address manually.")
+                            HorizontalDivider()
+                            Text("5. Ready to use",style=MaterialTheme.typography.titleMedium)
+                            Text("After verifying FTP connectivity, open FTP Manager to transfer files or Homebrew to install apps.")
+                        }
                     }
                 }
             }
