@@ -561,12 +561,8 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             val phonePanel: @Composable (Modifier) -> Unit = { modifier ->
                 Surface(modifier) { Column(Modifier.fillMaxSize().padding(8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
             Button(onClick={picker.launch(null)},enabled=!busy && queue.isEmpty() && results.isEmpty(),modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)) { Text("Choose Folder") }
-            OutlinedTextField(value = localQuery, onValueChange = { localQuery = it }, label = { Text("Search phone files") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-            Text(localPath.lastOrNull()?.substringAfterLast(':')?.substringAfterLast('/') ?: "Choose a folder to browse your phone files",modifier=Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
-            TextButton(onClick = { localPath = localPath.dropLast(1) }, enabled = localPath.size > 1 && !busy && queue.isEmpty() && results.isEmpty()) { Text("Up") }
-            }
-            if(local.isEmpty()) Text(localStatus,style=MaterialTheme.typography.bodySmall)
+            if(localPath.size > 1) TextButton(onClick={localPath=localPath.dropLast(1)},enabled=!busy && queue.isEmpty() && results.isEmpty()) { Text("↑ Parent folder") }
+            if(tree!=null && local.isEmpty()) Text(localStatus,style=MaterialTheme.typography.bodySmall)
             if(gridView) LazyVerticalGrid(columns=GridCells.Adaptive(100.dp),modifier=Modifier.weight(1f).fillMaxWidth()) {
                 items(localVisible,key={it.id}) { entry ->
                     Column(horizontalAlignment=androidx.compose.ui.Alignment.CenterHorizontally) {
@@ -599,7 +595,6 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             }
             val switchPanel: @Composable (Modifier) -> Unit = { modifier ->
                 OutlinedCard(modifier) { Column(Modifier.fillMaxSize().padding(8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-            OutlinedTextField(value = remoteQuery, onValueChange = { remoteQuery = it }, label = { Text("Search Switch files") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Text(remotePath,style=MaterialTheme.typography.bodySmall,maxLines=1,overflow=TextOverflow.Ellipsis)
             Row {
                 TextButton(onClick = { load(remotePath) }, enabled = active && !busy && queue.isEmpty() && results.isEmpty() && targetIp.isNotBlank() && sourceIp.isNotBlank()) { Text("Refresh") }
