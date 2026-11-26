@@ -181,7 +181,7 @@ object FtpBrowser {
 }
 
 @Composable
-fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boolean, selectProfile:(String,Int)->Unit, discover:()->Unit, checking:Boolean) {
+fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boolean, selectProfile:(String,Int)->Unit, discover:()->Unit, checking:Boolean, center:TransferCenterState) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var remotePath by remember(sourceIp, targetIp, port, active) { mutableStateOf("/") }
@@ -247,7 +247,8 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
     }
     var folderProgress by remember { mutableStateOf("") }
     var monitor by remember { mutableStateOf<TransferMonitor?>(null) }
-    DisposableEffect(Unit) { onDispose { monitor?.cancel() } }
+    var centerToken by remember { mutableLongStateOf(0L) }
+    DisposableEffect(Unit) { onDispose { monitor?.cancel(); center.finish(centerToken,0,0,true) } }
     val queue = remember { mutableStateListOf<QueueItem>() }
     val results = remember { mutableStateListOf<QueueResult>() }
     var multi by remember { mutableStateOf(false) }
@@ -267,7 +268,7 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
     var batchBytes by remember { mutableLongStateOf(0L) }
     var completedBytes by remember { mutableLongStateOf(0L) }
     var batchStarted by remember { mutableLongStateOf(0L) }
-    var batchHistory by remember { mutableStateOf(emptyList<String>()) }
+    val batchHistory=center.history
     val endpointKey="$sourceIp:$targetIp:$port"
     fun transferBatch(destination:String?=null, sourceTree:Uri?=tree, phoneFolder:String?=localPath.lastOrNull()) {
         if (!active || busy || queue.isEmpty() || queue.any { it.upload != queue.first().upload } || (destination==null && loadedPath != remotePath)) return
@@ -283,6 +284,8 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
         stopQueue = false
         batchTotal = queue.size
         val queueDirectionUpload=queue.first().upload
+        centerToken=center.begin(queueDirectionUpload,batchTotal)
+        val token=centerToken
         scope.launch {
           while (queue.isNotEmpty() && !stopQueue) {
             val item = queue.removeAt(0)
@@ -330,10 +333,11 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             monitor = null
             folderProgress = ""
             results.add(QueueResult(item, result.isSuccess, if (result.isSuccess) "Completed" else if (task.cancelled) "Cancelled" else result.exceptionOrNull()?.message ?: "Failed"))
+            center.progress(token,results.size)
             if (task.cancelled) stopQueue = true
           }
           if(queue.isNotEmpty()) { queue.forEach { results.add(QueueResult(it,false,"Not transferred")) };queue.clear() }
-          batchHistory=(listOf("${results.count { it.success }} completed • ${results.count { !it.success }} unsuccessful • $path")+batchHistory).take(20)
+          center.finish(token,results.count { it.success },results.count { !it.success })
           busy = false
           if(queueDirectionUpload) { if(path==remotePath) load(remotePath) } else { if(root==tree && folder==localPath.lastOrNull()) localRefresh++ }
         }
@@ -371,6 +375,7 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
         AlertDialog(onDismissRequest = { pending = null }, title = { Text(if (upload) "Upload file?" else "Download file?") }, text = { Text(entry.name + "\nExisting files will not be intentionally overwritten.") }, confirmButton = { TextButton(onClick = { pending = null; queue.clear(); queue.add(QueueItem(entry, upload)); transferBatch() }) { Text("Transfer") } }, dismissButton = { TextButton(onClick = { pending = null }) { Text("Cancel") } })
     }
     var showQueue by remember { mutableStateOf(false) }
+    LaunchedEffect(center.openRequest) { if(center.openRequest>0 && center.running) showQueue=true }
     var downloadItems by remember { mutableStateOf(emptyList<BrowserEntry>()) }
     var downloadSource by remember { mutableStateOf("/") }
     val destinationPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -674,7 +679,7 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
                 Text("Recent batches (this session)",style=MaterialTheme.typography.titleSmall)
                 batchHistory.forEach { Text(it,style=MaterialTheme.typography.bodySmall) }
             }
-            if (!busy && (queue.isNotEmpty() || results.isNotEmpty() || batchHistory.isNotEmpty())) TextButton(onClick = { queue.clear(); results.clear(); batchTotal = 0; customBatch=false;batchHistory=emptyList();batchRoot=null;batchFolder=null;batchPath=null }) { Text("Clear queue and history") }
+            if (!busy && (queue.isNotEmpty() || results.isNotEmpty() || batchHistory.isNotEmpty())) TextButton(onClick = { queue.clear(); results.clear(); batchTotal = 0; customBatch=false;center.clear();batchRoot=null;batchFolder=null;batchPath=null }) { Text("Clear queue and history") }
 
 
         }
