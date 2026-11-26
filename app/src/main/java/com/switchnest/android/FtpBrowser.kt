@@ -270,12 +270,24 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
         results.clear()
     }
     var customBatch by remember { mutableStateOf(false) }
+    var batchRoot by remember { mutableStateOf<Uri?>(null) }
+    var batchFolder by remember { mutableStateOf<String?>(null) }
+    var batchPath by remember { mutableStateOf<String?>(null) }
+    var batchEndpoint by remember { mutableStateOf("") }
+    var batchBytes by remember { mutableLongStateOf(0L) }
+    var completedBytes by remember { mutableLongStateOf(0L) }
+    var batchStarted by remember { mutableLongStateOf(0L) }
+    var batchHistory by remember { mutableStateOf(emptyList<String>()) }
+    val endpointKey="$sourceIp:$targetIp:$port"
     fun transferBatch(destination:String?=null, sourceTree:Uri?=tree, phoneFolder:String?=localPath.lastOrNull()) {
         if (!active || busy || queue.isEmpty() || (destination==null && loadedPath != remotePath)) return
         val root = sourceTree ?: return
         val folder = phoneFolder ?: return
         val path = destination ?: remotePath
         customBatch = destination != null
+        batchRoot=root;batchFolder=folder;batchPath=path;batchEndpoint=endpointKey
+        batchBytes=queue.fold(0L) { sum,item -> if(sum<0 || item.entry.directory || item.entry.size<0 || Long.MAX_VALUE-sum<item.entry.size) -1L else sum+item.entry.size }
+        completedBytes=0L;batchStarted=android.os.SystemClock.elapsedRealtime()
         busy = true
         results.clear()
         stopQueue = false
@@ -323,12 +335,14 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
                     } finally { if (!done) runCatching { DocumentsContract.deleteDocument(resolver, temp) } }
                 }
             } }
+            if(result.isSuccess && !entry.directory && entry.size>=0 && Long.MAX_VALUE-completedBytes>=entry.size) completedBytes+=entry.size
             monitor = null
             folderProgress = ""
             results.add(QueueResult(item, result.isSuccess, if (result.isSuccess) "Completed" else if (task.cancelled) "Cancelled" else result.exceptionOrNull()?.message ?: "Failed"))
             if (task.cancelled) stopQueue = true
           }
-          if(customBatch && queue.isNotEmpty()) { queue.forEach { results.add(QueueResult(it,false,"Not transferred")) };queue.clear() }
+          if(queue.isNotEmpty()) { queue.forEach { results.add(QueueResult(it,false,"Not transferred")) };queue.clear() }
+          batchHistory=(listOf("${results.count { it.success }} completed • ${results.count { !it.success }} unsuccessful • $path")+batchHistory).take(20)
           busy = false
           localRefresh++
           load(remotePath)
@@ -501,10 +515,10 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
     Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
             Text("FTP Manager",style=MaterialTheme.typography.titleLarge,modifier=Modifier.weight(1f))
-            OutlinedButton(onClick={showQueue=true}) { Text("Queue (${queue.size})") }
+            OutlinedButton(onClick={showQueue=true}) { Text(if(monitor!=null) "Transfers • ${results.size}/$batchTotal" else "Transfers (${queue.size})") }
         }
         Row { TextButton(onClick={showProfiles=true},enabled=navigationAllowed) { Text("Connections") }; TextButton(onClick={showFavorites=true},enabled=navigationAllowed) { Text("Favorites") } }
-        monitor?.let { Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(8.dp)) { TransferMonitorPanel(it); if(folderProgress.isNotBlank()) Text(folderProgress) } } }
+        monitor?.let { task -> Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(8.dp)) { Text(if(task.upload) "Uploading • "+task.name else "Downloading • "+task.name,maxLines=1,overflow=TextOverflow.Ellipsis); Text("${results.size} / $batchTotal processed"); TextButton(onClick={showQueue=true}) { Text("Open Transfer Center") } } } }
         Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
             FilterChip(selected=multi,onClick={if(!busy && queue.isEmpty()) multi=!multi},label={Text("Multi-select")},enabled=!busy && queue.isEmpty())
             if(queue.isNotEmpty() && !busy) TextButton(onClick={queue.clear();multi=false}) { Text("Clear") }
@@ -630,7 +644,7 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             }
         }
     }
-    if(showQueue) AlertDialog(onDismissRequest={showQueue=false},title={Text("Transfer queue")},text={
+    if(showQueue) AlertDialog(onDismissRequest={showQueue=false},title={Text("Transfer Center")},text={
         Column(Modifier.heightIn(max=420.dp).verticalScroll(rememberScrollState())) {
             monitor?.let { TransferMonitorPanel(it); if(folderProgress.isNotBlank()) Text(folderProgress) }
 
@@ -640,6 +654,9 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             }
             if (batchTotal > 0 && (busy || results.isNotEmpty())) {
                 Text("Batch: ${results.size} / $batchTotal processed")
+                Text("Switch 2: "+batchPath.orEmpty())
+                Text("Phone: "+batchFolder.orEmpty(),maxLines=2,overflow=TextOverflow.Ellipsis)
+                BatchByteProgress(batchBytes,completedBytes,monitor,batchStarted,busy && monitor!=null)
                 LinearProgressIndicator(progress = { (results.size.toFloat() / batchTotal).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
                 Text("${results.count { it.success }} completed • ${results.count { !it.success }} failed/cancelled")
             }
@@ -654,14 +671,20 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
                 if (!busy) Button(onClick = { transferBatch() }, enabled = active && tree != null && loadedPath == remotePath) { Text("Start queue") }
             }
             if (busy && monitor != null) OutlinedButton(onClick = { stopQueue = true; monitor?.cancel() }) { Text("Stop batch") }
+            results.filter { it.success }.forEach { done -> Text("Completed • "+done.item.entry.name) }
             results.filter { !it.success }.forEach { failure ->
                 Text(failure.item.entry.name + ": " + failure.message + if(failure.item.entry.directory) " • Partial folder may remain; inspect destination before retrying." else "")
             }
-            if (!busy && !customBatch && results.any { !it.success && !it.item.entry.directory }) OutlinedButton(onClick = {
-                results.filter { !it.success && !it.item.entry.directory }.forEach { if (it.item !in queue) queue.add(it.item) }
-                results.clear()
-            }) { Text("Retry failed files") }
-            if (!busy && (queue.isNotEmpty() || results.isNotEmpty())) TextButton(onClick = { queue.clear(); results.clear(); batchTotal = 0; customBatch=false }) { Text("Clear queue and history") }
+            if (!busy && active && batchEndpoint==endpointKey && batchRoot!=null && batchFolder!=null && batchPath!=null && results.any { !it.success && !it.item.entry.directory }) OutlinedButton(onClick = {
+                val root=batchRoot;val folder=batchFolder;val path=batchPath
+                val failed=results.filter { !it.success && !it.item.entry.directory }.map { it.item }
+                queue.clear();queue.addAll(failed);transferBatch(path,root,folder)
+            }) { Text("Retry failed files to same destination") }
+            if(batchHistory.isNotEmpty()) {
+                Text("Recent batches (this session)",style=MaterialTheme.typography.titleSmall)
+                batchHistory.forEach { Text(it,style=MaterialTheme.typography.bodySmall) }
+            }
+            if (!busy && (queue.isNotEmpty() || results.isNotEmpty())) TextButton(onClick = { queue.clear(); results.clear(); batchTotal = 0; customBatch=false;batchHistory=emptyList();batchRoot=null;batchFolder=null;batchPath=null }) { Text("Clear queue and history") }
 
 
         }
@@ -722,4 +745,27 @@ private fun TransferMonitorPanel(task: TransferMonitor) {
 @Composable
 private fun BrowserActionItem(modifier:Modifier=Modifier,onClick:()->Unit,onLongClick:()->Unit,enabled:Boolean,content:@Composable ()->Unit) {
     Box(modifier.combinedClickable(enabled=enabled,onClick=onClick,onLongClick=onLongClick,onLongClickLabel="File actions").padding(8.dp)) { content() }
+}
+
+@Composable
+private fun BatchByteProgress(total:Long,completed:Long,task:TransferMonitor?,started:Long,running:Boolean) {
+    var current by remember(task) { mutableLongStateOf(task?.bytes?.get() ?: 0L) }
+    var elapsed by remember(started) { mutableLongStateOf(1L) }
+    LaunchedEffect(task,started,running) {
+        while(running) {
+            current=task?.bytes?.get() ?: 0L
+            elapsed=(android.os.SystemClock.elapsedRealtime()-started).coerceAtLeast(1L)
+            kotlinx.coroutines.delay(250)
+        }
+    }
+    if(total>0) {
+        val bytes=(completed.coerceAtMost(total)+current.coerceIn(0L,(total-completed).coerceAtLeast(0L))).coerceAtMost(total)
+        LinearProgressIndicator(progress={ (bytes.toDouble()/total).toFloat() },modifier=Modifier.fillMaxWidth())
+        Text("Batch bytes: "+BrowserPresentation.size(bytes)+" / "+BrowserPresentation.size(total))
+        if(running && bytes>0) {
+            val speed=bytes*1000.0/elapsed
+            Text(String.format(java.util.Locale.US,"Batch average: %.2f MiB/s",speed/1048576.0))
+            if(total>bytes) Text("Estimated remaining: "+((total-bytes)/speed).toLong()+" s")
+        }
+    } else Text("Overall byte total unavailable; tracking items instead")
 }
