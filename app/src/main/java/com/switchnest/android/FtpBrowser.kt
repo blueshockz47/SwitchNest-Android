@@ -483,8 +483,12 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
     var contextItem by remember { mutableStateOf<QueueItem?>(null) }
     var properties by remember { mutableStateOf<QueueItem?>(null) }
     contextItem?.let { item ->
-        AlertDialog(onDismissRequest={contextItem=null},title={Text(item.entry.name)},text={
-            Column {
+        @OptIn(ExperimentalMaterial3Api::class)
+        @Composable fun Actions() {
+        ModalBottomSheet(onDismissRequest={contextItem=null}) {
+            Text(item.entry.name,style=MaterialTheme.typography.titleLarge,modifier=Modifier.padding(16.dp))
+            Column(Modifier.fillMaxWidth().padding(horizontal=16.dp)) {
+                if(item.entry.directory) TextButton(enabled=navigationAllowed && (item.upload || active),onClick={contextItem=null;if(item.upload) localPath=localPath+item.entry.id else load(FtpBrowser.childPath(remotePath,item.entry.name))}) { Text("Open folder") }
                 TextButton(enabled=navigationAllowed && active && (if(item.upload) tree!=null else loadedPath==remotePath),onClick={contextItem=null;if(item.upload) beginCopy(listOf(item.entry)) else beginDownload(listOf(item.entry))}) { Text("Copy to…") }
                 TextButton(enabled=!busy && results.isEmpty() && queue.all { it.upload==item.upload } && active && (if(item.upload) tree!=null else loadedPath==remotePath),onClick={contextItem=null;multi=true;enqueue(item.entry,item.upload)}) { Text("Toggle selection") }
                 if(!item.upload) {
@@ -493,7 +497,10 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
                 }
                 TextButton(onClick={contextItem=null;properties=item}) { Text("Properties") }
             }
-        },confirmButton={TextButton(onClick={contextItem=null}) { Text("Close") }})
+            TextButton(onClick={contextItem=null}) { Text("Cancel") }
+        }
+        }
+        Actions()
     }
     properties?.let { item ->
         AlertDialog(onDismissRequest={properties=null},title={Text("Properties")},text={
@@ -535,14 +542,14 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
             TextButton(onClick = { picker.launch(null) }, enabled = !busy && queue.isEmpty() && results.isEmpty()) { Text("Folder") }
             TextButton(onClick = { localPath = localPath.dropLast(1) }, enabled = localPath.size > 1 && !busy && queue.isEmpty() && results.isEmpty()) { Text("Up") }
-                TextButton(enabled=!busy && active && tree!=null && results.isEmpty() && queue.all { it.upload } && localVisible.isNotEmpty(),onClick={queue.clear();queue.addAll(localVisible.map { QueueItem(it,true) })}) { Text("Select all") }
+                TextButton(enabled=!busy && results.isEmpty() && tree!=null && results.isEmpty() && queue.all { it.upload } && localVisible.isNotEmpty(),onClick={queue.clear();queue.addAll(localVisible.map { QueueItem(it,true) })}) { Text("Select all") }
                 TextButton(enabled=!busy && active && results.isEmpty() && queue.isNotEmpty() && queue.all { it.upload },onClick={val entries=queue.map { it.entry };queue.clear();beginCopy(entries)}) { Text("Copy to…") }
             }
             if(local.isEmpty()) Text(localStatus,style=MaterialTheme.typography.bodySmall)
             if(gridView) LazyVerticalGrid(columns=GridCells.Adaptive(100.dp),modifier=Modifier.weight(1f).fillMaxWidth()) {
                 items(localVisible,key={it.id}) { entry ->
                     Column(horizontalAlignment=androidx.compose.ui.Alignment.CenterHorizontally) {
-                        BrowserActionItem(onClick={if(multi || queue.isNotEmpty()) enqueue(entry,true) else if(entry.directory) localPath=localPath+entry.id else beginCopy(listOf(entry))},onLongClick={contextItem=QueueItem(entry,true)},enabled=!busy && results.isEmpty() && (if(multi || queue.isNotEmpty()) active && tree!=null && queue.all { it.upload } else entry.directory || (active && tree!=null))) {
+                        BrowserActionItem(onClick={if(multi || queue.isNotEmpty()) enqueue(entry,true) else contextItem=QueueItem(entry,true)},onLongClick={multi=true;enqueue(entry,true)},enabled=!busy && results.isEmpty() && (if(multi || queue.isNotEmpty()) tree!=null && queue.all { it.upload } else tree!=null)) {
                             Column(horizontalAlignment=androidx.compose.ui.Alignment.CenterHorizontally) {
                                 BrowserFileIcon(entry.directory)
                                 Text(entry.name,maxLines=2,overflow=TextOverflow.Ellipsis,textAlign=TextAlign.Center,style=MaterialTheme.typography.bodySmall)
@@ -550,7 +557,7 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
                             }
                         }
                         Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
-                            Checkbox(checked=QueueItem(entry,true) in queue,onCheckedChange={enqueue(entry,true)},enabled=!busy && active && tree!=null,modifier=Modifier.semantics { contentDescription="Select "+entry.name })
+                            Checkbox(checked=QueueItem(entry,true) in queue,onCheckedChange={multi=true;enqueue(entry,true)},enabled=!busy && results.isEmpty() && tree!=null,modifier=Modifier.semantics { contentDescription="Select "+entry.name })
 
                         }
                     }
@@ -558,8 +565,8 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             } else LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
             items(localVisible,key={it.id}) { entry ->
                 Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
-                    Checkbox(modifier=Modifier.semantics { contentDescription = "Select "+(if(entry.directory) "folder " else "file ")+entry.name },checked=QueueItem(entry,true) in queue,onCheckedChange={enqueue(entry,true)},enabled=!busy && active && tree!=null)
-                    BrowserActionItem(modifier=Modifier.weight(1f),onClick={if(multi || queue.isNotEmpty()) enqueue(entry,true) else if(entry.directory) localPath=localPath+entry.id else beginCopy(listOf(entry))},onLongClick={contextItem=QueueItem(entry,true)},enabled=!busy && results.isEmpty() && (if(multi || queue.isNotEmpty()) active && tree!=null && queue.all { it.upload } else entry.directory || (active && tree!=null))) {
+                    Checkbox(modifier=Modifier.semantics { contentDescription = "Select "+(if(entry.directory) "folder " else "file ")+entry.name },checked=QueueItem(entry,true) in queue,onCheckedChange={multi=true;enqueue(entry,true)},enabled=!busy && results.isEmpty() && tree!=null)
+                    BrowserActionItem(modifier=Modifier.weight(1f),onClick={if(multi || queue.isNotEmpty()) enqueue(entry,true) else contextItem=QueueItem(entry,true)},onLongClick={multi=true;enqueue(entry,true)},enabled=!busy && results.isEmpty() && (if(multi || queue.isNotEmpty()) tree!=null && queue.all { it.upload } else tree!=null)) {
                         Text(BrowserPresentation.label(entry,false),modifier=Modifier.fillMaxWidth(),maxLines=2,overflow=TextOverflow.Ellipsis)
                     }
                 }
@@ -586,7 +593,7 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             if(gridView) LazyVerticalGrid(columns=GridCells.Adaptive(100.dp),modifier=Modifier.weight(1f).fillMaxWidth()) {
                 items(remoteVisible,key={it.name}) { entry ->
                     Column(horizontalAlignment=androidx.compose.ui.Alignment.CenterHorizontally) {
-                        BrowserActionItem(onClick={if(multi || queue.isNotEmpty()) enqueue(entry,false) else if(entry.directory) load(FtpBrowser.childPath(remotePath,entry.name)) else beginDownload(listOf(entry))},onLongClick={contextItem=QueueItem(entry,false)},enabled=!busy && results.isEmpty() && active && loadedPath==remotePath && queue.all { !it.upload }) {
+                        BrowserActionItem(onClick={if(multi || queue.isNotEmpty()) enqueue(entry,false) else contextItem=QueueItem(entry,false)},onLongClick={multi=true;enqueue(entry,false)},enabled=!busy && results.isEmpty() && active && loadedPath==remotePath && queue.all { !it.upload }) {
                             Column(horizontalAlignment=androidx.compose.ui.Alignment.CenterHorizontally) {
                                 BrowserFileIcon(entry.directory)
                                 Text(entry.name,maxLines=2,overflow=TextOverflow.Ellipsis,textAlign=TextAlign.Center,style=MaterialTheme.typography.bodySmall)
@@ -594,7 +601,7 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
                             }
                         }
                         Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
-                            Checkbox(checked=QueueItem(entry,false) in queue,onCheckedChange={enqueue(entry,false)},enabled=!busy && active && loadedPath==remotePath,modifier=Modifier.semantics { contentDescription="Select "+entry.name })
+                            Checkbox(checked=QueueItem(entry,false) in queue,onCheckedChange={multi=true;enqueue(entry,false)},enabled=!busy && active && loadedPath==remotePath,modifier=Modifier.semantics { contentDescription="Select "+entry.name })
                             var menu by remember(entry) { mutableStateOf(false) }
                             Box {
                                 TextButton(onClick={menu=true},enabled=active && !busy && loadedPath==remotePath && queue.isEmpty() && results.isEmpty(),contentPadding=PaddingValues(0.dp)) { Text("⋮") }
@@ -609,8 +616,8 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             } else LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
             items(remoteVisible,key={it.name}) { entry ->
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Checkbox(modifier=Modifier.semantics { contentDescription = "Select "+(if(entry.directory) "folder " else "file ")+entry.name },checked=QueueItem(entry,false) in queue,onCheckedChange={enqueue(entry,false)},enabled=!busy && active && loadedPath==remotePath)
-                BrowserActionItem(modifier=Modifier.weight(1f),onClick={if(multi || queue.isNotEmpty()) enqueue(entry,false) else if(entry.directory) load(FtpBrowser.childPath(remotePath,entry.name)) else beginDownload(listOf(entry))},onLongClick={contextItem=QueueItem(entry,false)},enabled=!busy && results.isEmpty() && active && loadedPath==remotePath && queue.all { !it.upload }) { Text(BrowserPresentation.label(entry, false),modifier=Modifier.fillMaxWidth(),maxLines=2,overflow=TextOverflow.Ellipsis) }
+                Checkbox(modifier=Modifier.semantics { contentDescription = "Select "+(if(entry.directory) "folder " else "file ")+entry.name },checked=QueueItem(entry,false) in queue,onCheckedChange={multi=true;enqueue(entry,false)},enabled=!busy && active && loadedPath==remotePath)
+                BrowserActionItem(modifier=Modifier.weight(1f),onClick={if(multi || queue.isNotEmpty()) enqueue(entry,false) else contextItem=QueueItem(entry,false)},onLongClick={multi=true;enqueue(entry,false)},enabled=!busy && results.isEmpty() && active && loadedPath==remotePath && queue.all { !it.upload }) { Text(BrowserPresentation.label(entry, false),modifier=Modifier.fillMaxWidth(),maxLines=2,overflow=TextOverflow.Ellipsis) }
                 var menu by remember(entry) { mutableStateOf(false) }
                 Box {
                     TextButton(onClick = { menu = true }, enabled = active && !busy && loadedPath == remotePath && queue.isEmpty() && results.isEmpty()) { Text("⋮",modifier=Modifier.semantics { contentDescription="Actions for "+entry.name }) }
