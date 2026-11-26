@@ -406,8 +406,8 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
         }) { Text("Add") }
     }, dismissButton = { TextButton(onClick = { adding = false }) { Text("Cancel") } })
     val displayPrefs=remember { context.getSharedPreferences("catalog_display",android.content.Context.MODE_PRIVATE) }
-    var grid by remember { mutableStateOf(displayPrefs.getBoolean("grid",true)) }
-    var installedOnly by remember { mutableStateOf(false) }
+    val grid = true
+    val installedOnly = false
     val recorded=remember(receipts) { receipts.groupBy { it.repo.lowercase(java.util.Locale.ROOT) to it.target }.values.mapNotNull { it.lastOrNull() }.filter { !it.removed }.groupBy { it.repo.lowercase(java.util.Locale.ROOT) } }
     val shown=remember(visible,installedOnly,recorded) { visible.filter { !installedOnly || recorded.containsKey(it.repository.lowercase(java.util.Locale.ROOT)) } }
     var categoryMenu by remember { mutableStateOf(false) }
@@ -418,11 +418,6 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
             Column(verticalArrangement=Arrangement.spacedBy(2.dp)) {
                 OutlinedTextField(value=query,onValueChange={query=it},label={Text("Search homebrew")},singleLine=true,modifier=Modifier.fillMaxWidth(),trailingIcon={if(query.isNotEmpty()) TextButton(onClick={query=""}) { Text("Clear") }})
                 Box { OutlinedButton(onClick={categoryMenu=true}) { Text(if(category=="All") "All categories ▾" else "$category ▾") }; DropdownMenu(expanded=categoryMenu,onDismissRequest={categoryMenu=false}) { (listOf("All")+entries.map { it.category }.distinct().sorted()).forEach { item -> DropdownMenuItem(text={Text(item)},onClick={category=item;categoryMenu=false}) } } }
-                Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected=grid,onClick={grid=true;displayPrefs.edit().putBoolean("grid",true).apply()},label={Text("Grid")})
-                    FilterChip(selected=!grid,onClick={grid=false;displayPrefs.edit().putBoolean("grid",false).apply()},label={Text("List")})
-                    FilterChip(selected=installedOnly,onClick={installedOnly=!installedOnly},label={Text("Installed")})
-                }
                 if(toolsExpanded) {
                     CatalogSchedulePanel()
             OutlinedButton(enabled = !receiptBusy && !loading && download == null && install == null,onClick = {
@@ -457,7 +452,7 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
                 if(discovering) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if(message.isNotEmpty()) Text(message)
                 Text("${shown.size} matching projects",style=MaterialTheme.typography.labelMedium)
-                Text("Compatibility and release assets are not verified by the catalog.",style=MaterialTheme.typography.bodySmall)
+
                 if(shown.isEmpty()) {
                     Text("No matching projects")
                     TextButton(onClick={query="";category="All";installedOnly=false}) { Text("Clear filters") }
