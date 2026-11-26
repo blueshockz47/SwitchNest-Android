@@ -22,7 +22,7 @@ object HomebrewDownload {
     private const val EXPANDED = 1024L * 1024 * 1024
     fun allowedRedirect(url: URL): Boolean = url.protocol == "https" && url.userInfo == null && url.port in listOf(-1, 443) && url.host in listOf("github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com")
     fun safePath(name: String): Boolean = name.isNotEmpty() && !name.startsWith("/") && name.split('/').all { FtpBrowser.validName(it) && ':' !in it }
-    fun download(root: File, repo: String, asset: ReleaseAsset, progress: DownloadProgress): StagedHomebrew {
+    fun download(root: File, repo: String, asset: ReleaseAsset, progress: DownloadProgress, archiveOnly: Boolean = false): StagedHomebrew {
         require(GithubReleases.validAsset(repo, asset) && asset.size in 1..LIMIT) { "Invalid asset or exceeds 512 MiB" }
         check(root.isDirectory || root.mkdirs())
         check(root.usableSpace >= asset.size + 16L * 1024 * 1024) { "Not enough storage" }
@@ -74,7 +74,7 @@ object HomebrewDownload {
             progress.check()
             val output = File(stage, "files")
             check(output.mkdir())
-            val count = if (asset.name.endsWith(".zip", true)) {
+            val count = if (asset.name.endsWith(".zip", true) && !archiveOnly) {
                 progress.stage = "Extracting"
                 val count = extract(payload, output, progress)
                 check(payload.delete())
