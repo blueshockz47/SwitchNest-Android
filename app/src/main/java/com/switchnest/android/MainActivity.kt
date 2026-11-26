@@ -93,6 +93,15 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
     var guide by rememberSaveable { mutableStateOf(false) }
     var advanced by rememberSaveable { mutableStateOf(false) }
     var setup by rememberSaveable { mutableStateOf(false) }
+    var hotspotSettings by rememberSaveable { mutableStateOf(false) }
+    var appearanceSettings by rememberSaveable { mutableStateOf(false) }
+    var helpSettings by rememberSaveable { mutableStateOf(false) }
+    var aboutSettings by rememberSaveable { mutableStateOf(false) }
+    var resetSettings by rememberSaveable { mutableStateOf(false) }
+    if(resetSettings) AlertDialog(onDismissRequest={resetSettings=false},title={Text("Reset settings?")},text={Text("Restore the default hotspot mode, Wi-Fi name and theme. The hotspot password will need to be configured again. Saved files, homebrew and FTP bookmarks will not be removed.")},confirmButton={TextButton(enabled=editable,onClick={
+        prefs.edit().remove("direct").remove("ssid").remove("password").apply()
+        direct=true;ssid="DIRECT-SN-SwitchNest";password="";ip="";port="1337";changeTheme(NestThemeMode.DARK);resetSettings=false
+    }) { Text("Reset") }},dismissButton={TextButton(onClick={resetSettings=false}) { Text("Cancel") }})
     if(setup) AlertDialog(onDismissRequest={setup=false},title={Text("Set up your hotspot")},text={
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Text("Choose a Wi-Fi name and password. Keep Wi-Fi enabled.")
@@ -168,58 +177,58 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
                 }
                 RetainedPage(tab == 3) {
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Appearance", style = MaterialTheme.typography.titleMedium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        NestThemeMode.values().forEach { mode ->
-                            FilterChip(selected = themeMode == mode, onClick = { changeTheme(mode) }, label = { Text(mode.name.lowercase().replaceFirstChar { it.uppercase() }) })
-                        }
+            Text("Preferences",style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary)
+            SettingsSection("Appearance","Theme and display",appearanceSettings,{appearanceSettings=!appearanceSettings}) {
+                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    NestThemeMode.values().forEach { mode ->
+                        FilterChip(selected=themeMode==mode,onClick={changeTheme(mode)},label={Text(mode.name.lowercase().replaceFirstChar { it.uppercase() })})
                     }
                 }
             }
-
-            OutlinedCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                    Text("Hotspot settings",style=MaterialTheme.typography.titleMedium)
-                    if (editable) {
-                        Row { RadioButton(selected = !direct, onClick = { direct = false }); Text("AndroidShare (working fallback)") }
-                        Row { RadioButton(selected = direct, onClick = { direct = true }); Text("Wi-Fi Direct (preferred)") }
-                        if (direct) {
-                            OutlinedTextField(value = ssid, onValueChange = { ssid = it }, label = { Text("Persistent SSID") }, singleLine = true)
-                            OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Password (8–63 ASCII characters)") }, singleLine = true, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
-                            Text("Keep Wi-Fi enabled. Gateway persistence passed on Xperia; other devices may differ. Verify isolation before connecting the console.")
-                        }
+            SettingsSection("Hotspot configuration",if(direct) "Wi-Fi Direct" else "AndroidShare",hotspotSettings,{hotspotSettings=!hotspotSettings}) {
+                if(editable) {
+                    Row(verticalAlignment=Alignment.CenterVertically) { RadioButton(selected=direct,onClick={direct=true});Text("Wi-Fi Direct (preferred)") }
+                    Row(verticalAlignment=Alignment.CenterVertically) { RadioButton(selected=!direct,onClick={direct=false});Text("AndroidShare (fallback)") }
+                    if(direct) {
+                        OutlinedTextField(value=ssid,onValueChange={ssid=it},label={Text("Wi-Fi name")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                        OutlinedTextField(value=password,onValueChange={password=it},label={Text("Password (8–63 ASCII characters)")},singleLine=true,modifier=Modifier.fillMaxWidth(),visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation())
+                        if(!valid) Text("Use DIRECT-XX-… for the name and a valid password.",style=MaterialTheme.typography.bodySmall)
                     }
-
-                    if(!editable) Text("Stop the hotspot to change its configuration.")
-                    if(editable) Button(enabled=valid,onClick={prefs.edit().putBoolean("direct",direct).putString("ssid",ssid).putString("password",password).apply()}) { Text("Save hotspot settings") }
-                }
+                    Button(enabled=valid,onClick={prefs.edit().putBoolean("direct",direct).putString("ssid",ssid).putString("password",password).apply();hotspotSettings=false}) { Text("Save hotspot settings") }
+                } else Text("Stop the hotspot to change its configuration.")
             }
-            OutlinedCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick={advanced=!advanced}) { Text(if(advanced) "Hide advanced diagnostics" else "Advanced diagnostics") }
-                    if(advanced) {
-                        Text(hotspot.message)
-                        Text("Gateway: "+hotspotIp.ifEmpty { "Not detected" })
-                        if(hotspot.state==HotspotState.ACTIVE) {
-                        OutlinedButton(onClick = checkNetwork, enabled = !checking) { Text("DNS / network diagnostics") }
-                        Text("FTP discovery checks ports 1337 and 5000.")
-                        OutlinedTextField(value = ip, onValueChange = { ip = it }, label = { Text("Switch 2 IPv4 address") }, singleLine = true)
-                        OutlinedTextField(value = port, onValueChange = { port = it }, label = { Text("FTP port") }, singleLine = true)
-                        OutlinedButton(onClick = { checkFtp(ip, port.toIntOrNull() ?: 0) }, enabled = !checking) { Text("Check Switch FTP") }
-                        Text(diagnostics)
-                        OutlinedButton(onClick = detectHotspot) { Text("Detect hotspot IPv4") }
-                        Text("Hotspot IPv4: ${hotspotIp.ifEmpty { "Not detected" }}")
-
-                        OutlinedButton(onClick = startHttp) { Text("Restart compatibility responder") }
-                        Text(httpStatus)
-                        }
-                    }
-                }
+            Text("Connection and support",style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary)
+            SettingsSection("Advanced diagnostics","Manual FTP and network tools",advanced,{advanced=!advanced}) {
+                Text(hotspot.message)
+                Text("Gateway: "+hotspotIp.ifEmpty { "Not detected" })
+                if(hotspot.state==HotspotState.ACTIVE) {
+                    OutlinedButton(onClick=checkNetwork,enabled=!checking) { Text("DNS / network diagnostics") }
+                    Text("FTP discovery checks ports 1337 and 5000.")
+                    OutlinedTextField(value=ip,onValueChange={ip=it},label={Text("Switch 2 IPv4 address")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                    OutlinedTextField(value=port,onValueChange={port=it},label={Text("FTP port")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                    OutlinedButton(onClick={checkFtp(ip,port.toIntOrNull() ?: 0)},enabled=!checking && ip.isNotBlank() && (port.toIntOrNull() ?: 0) in 1..65535) { Text("Check Switch FTP") }
+                    Text(diagnostics)
+                    OutlinedButton(onClick=detectHotspot) { Text("Detect hotspot IPv4") }
+                    OutlinedButton(onClick=startHttp) { Text("Restart compatibility responder") }
+                    Text(httpStatus)
+                } else Text("Start the hotspot to run network diagnostics.")
             }
-                        Text("SwitchNest Android ${BuildConfig.VERSION_NAME}")
-                        Text("Build • ${BuildConfig.GIT_COMMIT}",style=MaterialTheme.typography.bodySmall)
+            SettingsSection("Troubleshooting","Connection help and common issues",helpSettings,{helpSettings=!helpSettings}) {
+                Text("Keep Wi-Fi enabled. If Wi-Fi Direct fails, stop the hotspot and try AndroidShare.")
+                Text("Verify internet isolation using a test client before connecting your console.")
+                Text("If FTP discovery fails, check that the Switch 2 FTP server is running and both devices use the same hotspot.")
+                TextButton(onClick={guide=true;tab=0}) { Text("Open connection guide") }
+            }
+            Text("Application",style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary)
+            SettingsSection("About SwitchNest","Version "+BuildConfig.VERSION_NAME,aboutSettings,{aboutSettings=!aboutSettings}) {
+                Text("SwitchNest Android",style=MaterialTheme.typography.titleLarge)
+                Text("Offline hotspot, FTP Manager and Homebrew Manager for Nintendo Switch 2.")
+                Text("Version: "+BuildConfig.VERSION_NAME)
+                Text("Build: "+BuildConfig.GIT_COMMIT,style=MaterialTheme.typography.bodySmall)
+                Text("FTP is unencrypted. Internet isolation must be verified on your device.",style=MaterialTheme.typography.bodySmall)
+            }
+            OutlinedButton(enabled=editable,onClick={resetSettings=true},modifier=Modifier.fillMaxWidth()) { Text("Reset preferences") }
+            if(!editable) Text("Stop the hotspot before resetting preferences.",style=MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -264,4 +273,22 @@ fun WifiCredentials(ssid: String, password: String) {
         Text("Scan with your phone camera to connect.")
         if (expanded) AlertDialog(onDismissRequest = { expanded = false }, title = { Text("Scan to connect") }, text = { Image(qr, contentDescription = "Wi-Fi QR code", modifier = Modifier.fillMaxWidth().aspectRatio(1f)) }, confirmButton = { TextButton(onClick = { expanded = false }) { Text("Close") } })
     } else Text("QR code unavailable")
+}
+
+@Composable
+private fun SettingsSection(title:String,subtitle:String,expanded:Boolean,toggle:()->Unit,content:@Composable ColumnScope.()->Unit) {
+    OutlinedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick=toggle,modifier=Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(title,style=MaterialTheme.typography.titleMedium)
+                        Text(subtitle,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text(if(expanded) "−" else "+",style=MaterialTheme.typography.titleLarge)
+                }
+            }
+            if(expanded) { HorizontalDivider();content() }
+        }
+    }
 }
