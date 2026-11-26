@@ -29,7 +29,7 @@ object GithubReleases {
     }
     private fun request(repo: String, suffix: String): String {
         require(HomebrewCatalog.validRepository(repo))
-        val connection = URL("https://api.github.com/repos/$repo/releases$suffix").openConnection() as HttpsURLConnection
+        val connection = NetworkRoutes.internet(URL("https://api.github.com/repos/$repo/releases$suffix")) as HttpsURLConnection
         connection.instanceFollowRedirects = false
         connection.connectTimeout = 8000
         connection.readTimeout = 12000
