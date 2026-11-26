@@ -345,6 +345,25 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
           if(queueDirectionUpload) { if(path==remotePath) load(remotePath) } else { if(root==tree && folder==localPath.lastOrNull()) localRefresh++ }
         }
     }
+    var deleteBatch by remember { mutableStateOf(false) }
+    if(deleteBatch) AlertDialog(onDismissRequest={deleteBatch=false},title={Text("Delete ${queue.size} selected items?")},text={Text("Permanently delete selected items? Only empty remote folders can be deleted. Failed items remain selected.")},confirmButton={TextButton(enabled=!busy,onClick={
+        deleteBatch=false
+        val items=queue.toList();val path=remotePath;val root=tree
+        busy=true
+        scope.launch {
+            var failures=0
+            for(item in items) {
+                val ok=withContext(Dispatchers.IO) { runCatching {
+                    if(item.upload) { check(root!=null && !item.entry.directory);check(DocumentsContract.deleteDocument(context.contentResolver,DocumentsContract.buildDocumentUriUsingTree(root,item.entry.id))) }
+                    else { check(active && loadedPath==path);val (source,target)=endpoints();FtpBrowser.mutate(source,target,port,path,"Delete",item.entry,"") }
+                }.isSuccess }
+                if(ok) queue.remove(item) else failures++
+            }
+            busy=false
+            if(items.firstOrNull()?.upload==true) localRefresh++ else load(path)
+            if(failures>0) android.widget.Toast.makeText(context,"$failures items could not be deleted",android.widget.Toast.LENGTH_LONG).show()
+        }
+    },colors=ButtonDefaults.textButtonColors(contentColor=MaterialTheme.colorScheme.error)) { Text("Delete") }},dismissButton={TextButton(onClick={deleteBatch=false}) { Text("Cancel") }})
     var operation by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf<BrowserEntry?>(null) }
     var newName by remember { mutableStateOf("") }
@@ -372,7 +391,7 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
                 if (operation == "Delete") Text("Permanently delete " + selected?.name.orEmpty() + "? Only empty folders can be deleted.")
                 else OutlinedTextField(value = newName, onValueChange = { newName = it }, label = { Text("Name") }, singleLine = true)
             }
-        }, confirmButton = { TextButton(onClick = { manage() }, enabled = !busy && (operation == "Delete" || FtpBrowser.validName(newName))) { Text("Confirm") } }, dismissButton = { TextButton(onClick = { operation = "" }) { Text("Cancel") } })
+        }, confirmButton = { TextButton(onClick = { manage() }, enabled = !busy && (operation == "Delete" || FtpBrowser.validName(newName))) { Text(if(operation=="Delete") "Delete" else "Confirm",color=if(operation=="Delete") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary) } }, dismissButton = { TextButton(onClick = { operation = "" }) { Text("Cancel") } })
     }
     pending?.let { (entry, upload) ->
         AlertDialog(onDismissRequest = { pending = null }, title = { Text(if (upload) "Upload file?" else "Download file?") }, text = { Text(entry.name + "\nExisting files will not be intentionally overwritten.") }, confirmButton = { TextButton(onClick = { pending = null; queue.clear(); queue.add(QueueItem(entry, upload)); transferBatch() }) { Text("Transfer") } }, dismissButton = { TextButton(onClick = { pending = null }) { Text("Cancel") } })
@@ -520,15 +539,15 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
     Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(2.dp)) {
         Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
             NestPageTitle(if(multi) "${queue.size} selected" else "FTP Manager",Modifier.weight(1f))
-            TextButton(enabled=!busy,onClick={if(multi){queue.clear();multi=false}else{results.clear();multi=true}}) { Text(if(multi) "Done" else "Select") }
-            OutlinedButton(onClick={showQueue=true}) { Text(if(monitor!=null) "Transfers • ${results.size}/$batchTotal" else "Transfers (${queue.size})") }
+            Button(modifier=Modifier.heightIn(min=48.dp),enabled=!busy,onClick={if(multi){queue.clear();multi=false}else{results.clear();multi=true}}) { Text(if(multi) "Done" else "Select") }
+
         }
         var toolsMenu by remember { mutableStateOf(false) }
         monitor?.let { task -> Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(8.dp)) { Text(if(task.upload) "Uploading • "+task.name else "Downloading • "+task.name,maxLines=1,overflow=TextOverflow.Ellipsis); Text("${results.size} / $batchTotal processed"); TextButton(onClick={showQueue=true}) { Text("Open Transfer Center") } } } }
         Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
             if(multi) TextButton(enabled=!busy,onClick={val upload=queue.firstOrNull()?.upload ?: (storage==0);val entries=if(upload) localVisible else remoteVisible; if(upload || (active && loadedPath==remotePath)){if(queue.size==entries.size && entries.all { QueueItem(it,upload) in queue }) queue.clear() else {queue.clear();queue.addAll(entries.map { QueueItem(it,upload) })}}}) { Text("Select all") }
-            if(queue.isNotEmpty() && !busy) TextButton(onClick={queue.clear();multi=false}) { Text("Clear") }
-            Box { TextButton(onClick={toolsMenu=true}) { Text("⋮") }; DropdownMenu(expanded=toolsMenu,onDismissRequest={toolsMenu=false}) { DropdownMenuItem(text={Text("Connections")},enabled=navigationAllowed,onClick={toolsMenu=false;showProfiles=true}); DropdownMenuItem(text={Text("Favorites")},enabled=navigationAllowed,onClick={toolsMenu=false;showFavorites=true}) } }
+            if(queue.isNotEmpty() && !busy) TextButton(onClick={queue.clear()}) { Text("Clear") }
+            Box { TextButton(onClick={toolsMenu=true}) { Text("⋮") }; DropdownMenu(expanded=toolsMenu,onDismissRequest={toolsMenu=false}) { DropdownMenuItem(text={Text("Transfer Center")},onClick={toolsMenu=false;showQueue=true}); DropdownMenuItem(text={Text("Connections")},enabled=navigationAllowed,onClick={toolsMenu=false;showProfiles=true}); DropdownMenuItem(text={Text("Favorites")},enabled=navigationAllowed,onClick={toolsMenu=false;showFavorites=true}) } }
             Spacer(Modifier.weight(1f))
             TextButton(onClick={bySize=!bySize}) { Text(if(bySize) "Size" else "Name") }
             TextButton(onClick={gridView=!gridView;viewPrefs.edit().putBoolean("grid",gridView).apply()}) { Text(if(gridView) "List" else "Grid") }
@@ -647,7 +666,7 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly) {
                 TextButton(enabled=!busy && active && queue.isNotEmpty(),onClick={val upload=queue.first().upload;val entries=queue.map { it.entry };queue.clear();multi=false;if(upload) beginCopy(entries) else beginDownload(entries)}) { Text("Copy") }
                 TextButton(enabled=false,onClick={}) { Text("Move") }
-                TextButton(enabled=!busy && active && loadedPath==remotePath && queue.size==1 && !queue.first().upload,onClick={selected=queue.first().entry;queue.clear();multi=false;operation="Delete"}) { Text("Delete") }
+                TextButton(enabled=!busy && queue.isNotEmpty() && (if(queue.first().upload) tree!=null && queue.none { it.entry.directory } else active && loadedPath==remotePath),onClick={deleteBatch=true},colors=ButtonDefaults.textButtonColors(contentColor=MaterialTheme.colorScheme.error)) { Text("Delete") }
                 TextButton(enabled=!busy && queue.size==1,onClick={contextItem=queue.first();queue.clear();multi=false}) { Text("More") }
             }
         }
