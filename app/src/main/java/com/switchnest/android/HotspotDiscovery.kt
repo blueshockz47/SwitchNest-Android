@@ -29,6 +29,7 @@ object HotspotDiscovery {
                     listOf(1337, 5000).firstNotNullOfOrNull { port -> if (!active()) null else runCatching {
                         val target = InetAddress.getByAddress(raw)
                         Socket().use { socket ->
+                            NetworkRoutes.wifi(source)?.bindSocket(socket)
                             socket.bind(InetSocketAddress(source, 0))
                             socket.connect(InetSocketAddress(target, port), 350)
                             socket.soTimeout = 500
