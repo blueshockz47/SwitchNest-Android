@@ -19,35 +19,7 @@ import javax.net.ssl.HttpsURLConnection
 object ArtworkCache {
     @Synchronized fun load(context:Context,repo:String,fetch:Boolean):Bitmap? {
         if(!HomebrewCatalog.validRepository(repo)) return null
-        if(fetch) original(context,repo)?.let { return it }
-        val owner=repo.substringBefore('/').lowercase(java.util.Locale.ROOT)
-        val dir=File(context.cacheDir,"owner-artwork").apply { mkdirs() }
-        val file=File(dir,owner+".png")
-        if(file.isFile && file.length()<=262144) {
-            decode(file.readBytes())?.let { file.setLastModified(System.currentTimeMillis());return it }
-        }
-        if(!fetch) return null
-        val network=context.getSystemService(android.net.ConnectivityManager::class.java)
-        if(network.getNetworkCapabilities(network.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)!=true) return null
-        return runCatching {
-            val c=URL("https://github.com/"+owner+".png?size=96").openConnection() as HttpsURLConnection
-            c.instanceFollowRedirects=false;c.connectTimeout=4000;c.readTimeout=4000
-            val bytes=try {
-                val code=c.responseCode
-                if(code==200) read(c) else {
-                    require(code in listOf(301,302,307,308))
-                    val u=java.net.URI(c.getHeaderField("Location"))
-                    require(u.scheme=="https" && u.host=="avatars.githubusercontent.com" && u.userInfo==null && u.port==-1)
-                    val next=u.toURL().openConnection() as HttpsURLConnection
-                    next.instanceFollowRedirects=false;next.connectTimeout=4000;next.readTimeout=4000
-                    try { check(next.responseCode==200);read(next) } finally { next.disconnect() }
-                }
-            } finally { c.disconnect() }
-            val bitmap=decode(bytes) ?: return null
-            file.writeBytes(bytes)
-            dir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(100)?.forEach { it.delete() }
-            bitmap
-        }.getOrNull()
+        return original(context,repo)
     }
     private fun original(context:Context,repo:String):Bitmap? {
         val dir=File(context.cacheDir,"project-artwork").apply { mkdirs() }
@@ -90,7 +62,7 @@ object ArtworkCache {
         bitmap=withContext(Dispatchers.IO) { runCatching { ArtworkCache.load(context,entry.repository,requested) }.getOrNull() }
     }
     val image=bitmap
-    if(image!=null) Image(image.asImageBitmap(),contentDescription="Homebrew artwork or repository avatar",modifier=Modifier.size(48.dp))
+    if(image!=null) Image(image.asImageBitmap(),contentDescription="Homebrew application artwork",modifier=Modifier.size(48.dp))
     else TextButton(onClick={requested=true},enabled=!requested && HomebrewCatalog.validRepository(entry.repository)) {
         Text(entry.name.take(2).uppercase(java.util.Locale.ROOT),style=MaterialTheme.typography.titleLarge)
     }
