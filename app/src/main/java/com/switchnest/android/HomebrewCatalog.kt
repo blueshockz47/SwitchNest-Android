@@ -125,6 +125,7 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
         }
     }
     fun startDownload(entry: HomebrewEntry, asset: ReleaseAsset) {
+        val zipOnly = asset.name.endsWith(".zip",true)
         if (download != null || staged != null) return
         val identity = Triple(entry.repository, release?.tag ?: return, asset.name)
         val task = DownloadProgress(asset.size)
@@ -136,9 +137,18 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
         selectedAsset = null
         scope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching { HomebrewDownload.download(java.io.File(context.filesDir, "homebrew-staging"), entry.repository, asset, task) }
+                runCatching { HomebrewDownload.download(java.io.File(context.filesDir, "homebrew-staging"), entry.repository, asset, task, archiveOnly=zipOnly).also { item ->
+                    if(zipOnly) {
+                        try {
+                            val values=android.content.ContentValues().apply { put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME,asset.name); put(android.provider.MediaStore.MediaColumns.MIME_TYPE,"application/zip"); put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH,"Download/SwitchNest"); put(android.provider.MediaStore.MediaColumns.IS_PENDING,1) }
+                            val resolver=context.contentResolver
+                            val uri=resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,values) ?: error("Cannot create download")
+                            try { resolver.openOutputStream(uri)?.use { out -> java.io.File(item.directory,asset.name).inputStream().use { input -> val buffer=ByteArray(65536); while(true) { task.check(); val n=input.read(buffer); if(n<0) break; out.write(buffer,0,n) } } } ?: error("Cannot open download"); task.check(); resolver.update(uri,android.content.ContentValues().apply { put(android.provider.MediaStore.MediaColumns.IS_PENDING,0) },null,null) } catch(e:Exception) { resolver.delete(uri,null,null); throw e }
+                        } finally { item.directory.parentFile?.deleteRecursively() }
+                    }
+                } }
             }
-            result.onSuccess { staged = it; stagedIdentity = identity; downloadMessage = "Staged " + it.files + " files" }.onFailure { downloadMessage = it.message ?: "Download failed" }
+            result.onSuccess { if(zipOnly) downloadMessage="Saved to Downloads/SwitchNest" else { staged = it; stagedIdentity = identity; downloadMessage = "Staged " + it.files + " files"; if(active && sourceIp.isNotBlank() && targetIp.isNotBlank() && port in 1..65535) confirmInstall=true } }.onFailure { downloadMessage = it.message ?: "Download failed" }
             download = null
         }
     }
@@ -331,7 +341,7 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
     releaseEntry?.let { entry ->
         if (selectedAsset != null) {
             val asset = selectedAsset!!
-            AlertDialog(onDismissRequest = { selectedAsset = null }, title = { Text("Confirm asset") }, text = { Text(entry.repository + "\n" + (release?.tag ?: "") + "\n" + asset.name + " • " + BrowserPresentation.size(asset.size) + "\nOnly install trusted Switch 2 compatible files. Files will be staged privately on this phone.") }, confirmButton = { TextButton(onClick = { startDownload(entry, asset) }) { Text("Download") } }, dismissButton = { TextButton(onClick = { selectedAsset = null }) { Text("Cancel") } })
+            AlertDialog(onDismissRequest = { selectedAsset = null }, title = { Text("Confirm asset") }, text = { Text(entry.repository + "\n" + (release?.tag ?: "") + "\n" + asset.name + " • " + BrowserPresentation.size(asset.size) + "\nOnly install trusted Switch 2 compatible files. ZIP files are saved to Downloads/SwitchNest. NRO files are staged for installation.") }, confirmButton = { TextButton(onClick = { startDownload(entry, asset) }) { Text("Download") } }, dismissButton = { TextButton(onClick = { selectedAsset = null }) { Text("Cancel") } })
         } else {
         AlertDialog(onDismissRequest = { if (!loading && download == null && install == null) releaseEntry = null }, title = { Text(entry.name + " releases") }, text = {
             Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -379,13 +389,18 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
                     Text("Version: " + info.tag + if (info.prerelease) " • Prerelease" else " • Stable")
                     Text("Published: " + info.published)
                     Text("NRO / ZIP assets: " + info.assets.size)
-                    info.assets.filter { !entry.repository.equals("s8n/blacklist-tool",true) || it.name == "blacklist-tool-switch2.nro" }.forEach { asset -> TextButton(onClick = { selectedAsset = asset }, enabled = !loading && download == null && install == null && staged == null && GithubReleases.validAsset(entry.repository, asset)) { Text(asset.name + " • " + BrowserPresentation.size(asset.size)) } }
+                    info.assets.filter { !entry.repository.equals("s8n/blacklist-tool",true) || it.name == "blacklist-tool-switch2.nro" }.forEach { asset -> TextButton(onClick = { confirmedAsset = asset.name }, enabled = !loading && download == null && install == null && staged == null && GithubReleases.validAsset(entry.repository, asset)) { Text(asset.name + " • " + BrowserPresentation.size(asset.size)) } }
                     confirmedAsset?.let { Text("Selected: $it") }
                     Text("Release notes", style = MaterialTheme.typography.titleSmall)
                     Text(info.notes.ifBlank { "No release notes" })
                 }
             }
-        }, confirmButton = { TextButton(onClick = { if (historyMode) browseHistory(entry, historyPage) else checkRelease(entry, true) }, enabled = !loading && download == null && install == null) { Text("Refresh") } }, dismissButton = { TextButton(onClick = { releaseEntry = null }, enabled = !loading && download == null && install == null) { Text("Close") } })
+        }, confirmButton = {
+            val assets=release?.assets.orEmpty().filter { GithubReleases.validAsset(entry.repository,it) && (!entry.repository.equals("s8n/blacklist-tool",true) || it.name=="blacklist-tool-switch2.nro") }
+            val asset=assets.firstOrNull { it.name==confirmedAsset } ?: assets.singleOrNull()
+            val nro=asset?.name?.endsWith(".nro",true)==true
+            Button(onClick={selectedAsset=asset},enabled=!historyMode && !loading && download==null && install==null && staged==null && asset!=null && (!nro || (active && sourceIp.isNotBlank() && targetIp.isNotBlank() && port in 1..65535))) { Text(if(nro) "Download + Install" else "Download") }
+        }, dismissButton = { TextButton(onClick = { releaseEntry = null }, enabled = !loading && download == null && install == null) { Text("Close") } })
         }
     }
     if (showSources) AlertDialog(onDismissRequest={showSources=false},title={Text("Community discovery")},text={Column(Modifier.heightIn(max=400.dp).verticalScroll(rememberScrollState())) {
@@ -417,7 +432,7 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
         item(span={GridItemSpan(maxLineSpan)}) {
             Column(verticalArrangement=Arrangement.spacedBy(2.dp)) {
                 OutlinedTextField(value=query,onValueChange={query=it},label={Text("Search homebrew")},singleLine=true,modifier=Modifier.fillMaxWidth(),trailingIcon={if(query.isNotEmpty()) TextButton(onClick={query=""}) { Text("Clear") }})
-                Box { OutlinedButton(onClick={categoryMenu=true}) { Text(if(category=="All") "All categories ▾" else "$category ▾") }; DropdownMenu(expanded=categoryMenu,onDismissRequest={categoryMenu=false}) { (listOf("All")+entries.map { it.category }.distinct().sorted()).forEach { item -> DropdownMenuItem(text={Text(item)},onClick={category=item;categoryMenu=false}) } } }
+                Row(Modifier.fillMaxWidth(),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) { Box { OutlinedButton(onClick={categoryMenu=true}) { Text(if(category=="All") "All categories ▾" else "$category ▾") }; DropdownMenu(expanded=categoryMenu,onDismissRequest={categoryMenu=false}) { (listOf("All")+entries.map { it.category }.distinct().sorted()).forEach { item -> DropdownMenuItem(text={Text(item)},onClick={category=item;categoryMenu=false}) } } }; Spacer(Modifier.weight(1f)); Text("${shown.size} matching projects",style=MaterialTheme.typography.labelMedium) }
                 if(toolsExpanded) {
                     CatalogSchedulePanel()
             OutlinedButton(enabled = !receiptBusy && !loading && download == null && install == null,onClick = {
@@ -451,7 +466,6 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
                 }
                 if(discovering) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if(message.isNotEmpty()) Text(message)
-                Text("${shown.size} matching projects",style=MaterialTheme.typography.labelMedium)
 
                 if(shown.isEmpty()) {
                     Text("No matching projects")
