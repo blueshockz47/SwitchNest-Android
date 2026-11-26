@@ -171,7 +171,7 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
                     }
                 }
                 RetainedPage(tab == 2) {
-                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+                    Column(Modifier.fillMaxSize().padding(16.dp)) {
                         HomebrewManagerPanel(hotspotIp, ip, port.toIntOrNull() ?: 0, hotspot.state == HotspotState.ACTIVE)
                     }
                 }
