@@ -3,6 +3,10 @@ package com.switchnest.android
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -222,8 +226,22 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
     LaunchedEffect(Unit) { snapshot = withContext(Dispatchers.IO) { CommunityCache.read(context) } }
     var discovering by remember { mutableStateOf(false) }
     var showSources by remember { mutableStateOf(false) }
-    val entries = (HomebrewCatalog.starter + custom + discovered.entries).distinctBy { it.repository.ifBlank { it.name }.lowercase(java.util.Locale.ROOT) }
-    val visible = HomebrewCatalog.filter(entries, query, category)
+    val customSnapshot=custom.toList()
+    val entries=remember(customSnapshot,discovered.entries) { (HomebrewCatalog.starter+customSnapshot+discovered.entries).distinctBy { it.repository.ifBlank { it.name }.lowercase(java.util.Locale.ROOT) } }
+    val visible=remember(entries,query,category) { HomebrewCatalog.filter(entries,query,category) }
+    var toolsExpanded by remember { mutableStateOf(false) }
+    var details by remember { mutableStateOf<HomebrewEntry?>(null) }
+    details?.let { entry ->
+        AlertDialog(onDismissRequest={details=null},title={Text(entry.name)},text={
+            Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                Text(entry.category+" • "+entry.source)
+                Text(entry.repository.ifBlank { "Repository not yet identified" })
+                Text("Verify upstream instructions and Switch 2 compatibility before installing.")
+                TextButton(enabled=HomebrewCatalog.validRepository(entry.repository),onClick={runCatching { context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/"+entry.repository))) }.onFailure { message="No browser available" }}) { Text("Open repository") }
+                if(entry in custom) TextButton(onClick={custom.remove(entry);save();details=null}) { Text("Remove custom listing") }
+            }
+        },confirmButton={TextButton(enabled=HomebrewCatalog.validRepository(entry.repository)&&!loading&&download==null&&install==null,onClick={details=null;checkRelease(entry)}) { Text("Browse releases") }},dismissButton={TextButton(onClick={details=null}) { Text("Close") }})
+    }
     confirmRemoval?.let { record ->
         AlertDialog(onDismissRequest = { confirmRemoval = null }, title = { Text("Remove recorded NRO files?") }, text = { Text("Close homebrew first and confirm the correct console. Verified NRO files will be renamed, not permanently deleted. Configurations and saves are left untouched. " + HomebrewUninstall.candidates(record).joinToString("\n") { it.path }) }, confirmButton = { TextButton(enabled = active && !receiptBusy,onClick = {
             confirmRemoval = null
@@ -387,11 +405,26 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
             custom.add(HomebrewEntry(name.trim(), repo.trim(), "Custom")); save(); adding = false; category = "All"; query = ""
         }) { Text("Add") }
     }, dismissButton = { TextButton(onClick = { adding = false }) { Text("Cancel") } })
-    OutlinedCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Homebrew Manager", style = MaterialTheme.typography.titleMedium)
-            CatalogSchedulePanel()
-            Text("Repository catalog • compatibility and release assets not yet verified")
+    val displayPrefs=remember { context.getSharedPreferences("catalog_display",android.content.Context.MODE_PRIVATE) }
+    var grid by remember { mutableStateOf(displayPrefs.getBoolean("grid",true)) }
+    var installedOnly by remember { mutableStateOf(false) }
+    val recorded=remember(receipts) { receipts.groupBy { it.repo.lowercase(java.util.Locale.ROOT) to it.target }.values.mapNotNull { it.lastOrNull() }.filter { !it.removed }.groupBy { it.repo.lowercase(java.util.Locale.ROOT) } }
+    val shown=remember(visible,installedOnly,recorded) { visible.filter { !installedOnly || recorded.containsKey(it.repository.lowercase(java.util.Locale.ROOT)) } }
+    LazyVerticalGrid(columns=if(grid) GridCells.Adaptive(150.dp) else GridCells.Fixed(1),modifier=Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+        item(span={GridItemSpan(maxLineSpan)}) {
+            Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value=query,onValueChange={query=it},label={Text("Search homebrew")},singleLine=true,modifier=Modifier.fillMaxWidth(),trailingIcon={if(query.isNotEmpty()) TextButton(onClick={query=""}) { Text("Clear") }})
+                Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                    (listOf("All")+entries.map { it.category }.distinct().sorted()).forEach { item -> FilterChip(selected=category==item,onClick={category=item},label={Text(item)}) }
+                }
+                Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected=grid,onClick={grid=true;displayPrefs.edit().putBoolean("grid",true).apply()},label={Text("Grid")})
+                    FilterChip(selected=!grid,onClick={grid=false;displayPrefs.edit().putBoolean("grid",false).apply()},label={Text("List")})
+                    FilterChip(selected=installedOnly,onClick={installedOnly=!installedOnly},label={Text("Installed")})
+                }
+                OutlinedButton(onClick={toolsExpanded=!toolsExpanded},modifier=Modifier.fillMaxWidth()) { Text(if(toolsExpanded) "Hide catalog tools" else "Catalog tools & recovery") }
+                if(toolsExpanded) {
+                    CatalogSchedulePanel()
             OutlinedButton(enabled = !receiptBusy && !loading && download == null && install == null,onClick = {
                 receiptStatus = ""
                 receiptBusy = true
@@ -403,11 +436,7 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
                 }
             }) { Text("Recovery manager") }
             OutlinedButton(onClick = { receiptStatus = ""; showInstalled = true }, enabled = !loading && download == null && install == null) { Text("Installation history (" + receipts.size + ")") }
-            OutlinedTextField(value = query, onValueChange = { query = it }, label = { Text("Search homebrew") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            Row(Modifier.horizontalScroll(rememberScrollState())) { (listOf("All") + entries.map { it.category }.distinct().sorted()).forEach { item ->
-                FilterChip(selected = category == item, onClick = { category = item }, label = { Text(item) }) // category chip
-                /*TextButton(onClick = { category = item }) { Text(if (category == item) "✓ $item" else item) }*/
-            } }
+
             OutlinedButton(onClick = { name = ""; repo = ""; adding = true }) { Text("Add repository") }
             Row {
                 OutlinedButton(enabled=!discovering,onClick={
@@ -422,53 +451,33 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
             }
             if(discovering) LinearProgressIndicator(Modifier.fillMaxWidth())
             Text(if(snapshot.checked==0L) "No cached community refresh yet" else "Last refresh attempt: "+java.text.DateFormat.getDateTimeInstance().format(java.util.Date(snapshot.checked)),style=MaterialTheme.typography.bodySmall)
-            Text("${visible.size} projects • ${discovered.entries.size} community listings")
-            discovered.warnings.forEach { Text(it,style=MaterialTheme.typography.bodySmall) }
-            val displayPrefs = remember { context.getSharedPreferences("catalog_display", android.content.Context.MODE_PRIVATE) }
-            var grid by remember { mutableStateOf(displayPrefs.getBoolean("grid",true)) }
-            var installedOnly by remember { mutableStateOf(false) }
-            val recorded = receipts.groupBy { it.repo.lowercase(java.util.Locale.ROOT) to it.target }.values.mapNotNull { it.lastOrNull() }.filter { !it.removed }.groupBy { it.repo.lowercase(java.util.Locale.ROOT) }
-            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected=grid,onClick={grid=true;displayPrefs.edit().putBoolean("grid",true).apply()},label={Text("Grid")})
-                FilterChip(selected=!grid,onClick={grid=false;displayPrefs.edit().putBoolean("grid",false).apply()},label={Text("List")})
-                FilterChip(selected=installedOnly,onClick={installedOnly=!installedOnly},label={Text("Installed")})
-            }
-            val shown=visible.filter { !installedOnly || recorded.containsKey(it.repository.lowercase(java.util.Locale.ROOT)) }
-            Text("${shown.size} matching projects",style=MaterialTheme.typography.labelMedium)
-            if(shown.isEmpty()) Text("No matching projects. Try another category or search.")
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val columns=if(grid) (maxWidth.value/150).toInt().coerceIn(1,5) else 1
-                Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                    shown.chunked(columns).forEach { group ->
-                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                            group.forEach { entry ->
-                                val key=entry.repository.lowercase(java.util.Locale.ROOT)
-                                val installed=recorded[key].orEmpty()
-                                val seen=CatalogSchedule.prefs(context).getString("latest:"+key,"").orEmpty()
-                                Card(Modifier.weight(1f),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerHigh)) {
-                                    Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                                        Surface(color=MaterialTheme.colorScheme.secondaryContainer,shape=MaterialTheme.shapes.medium) {
-                                            HomebrewArtwork(entry)
-                                        }
-                                        Text(entry.name,style=MaterialTheme.typography.titleMedium,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                                        Text(entry.category+" • "+entry.source,style=MaterialTheme.typography.labelSmall)
-                                        if(!grid) Text(entry.repository.ifBlank { "Repository not yet identified" },style=MaterialTheme.typography.bodySmall)
-                                        if(installed.isNotEmpty()) Text("Recorded installed",color=MaterialTheme.colorScheme.primary,style=MaterialTheme.typography.labelMedium)
-                                        if(installed.any { seen.isNotBlank() && it.tag!=seen }) Text("Release difference: "+seen,color=MaterialTheme.colorScheme.tertiary,style=MaterialTheme.typography.labelSmall)
-                                        TextButton(onClick={checkRelease(entry)},enabled=HomebrewCatalog.validRepository(entry.repository)&&!loading&&download==null&&install==null) { Text("Releases") }
-                                        TextButton(enabled=HomebrewCatalog.validRepository(entry.repository),onClick={
-                                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/"+entry.repository))) }.onFailure { message="No browser available" }
-                                        }) { Text("Repository") }
-                                        if(entry in custom) TextButton(onClick={custom.remove(entry);save()}) { Text("Remove") }
-                                    }
-                                }
-                            }
-                            repeat(columns-group.size) { Spacer(Modifier.weight(1f)) }
-                        }
-                    }
+
+                    discovered.warnings.forEach { Text(it,style=MaterialTheme.typography.bodySmall) }
+                }
+                if(discovering) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if(message.isNotEmpty()) Text(message)
+                Text("${shown.size} matching projects",style=MaterialTheme.typography.labelMedium)
+                Text("Compatibility and release assets are not verified by the catalog.",style=MaterialTheme.typography.bodySmall)
+                if(shown.isEmpty()) {
+                    Text("No matching projects")
+                    TextButton(onClick={query="";category="All";installedOnly=false}) { Text("Clear filters") }
                 }
             }
-            if (message.isNotEmpty()) Text(message)
+        }
+        items(shown,key={it.repository.ifBlank { it.name }.lowercase(java.util.Locale.ROOT)}) { entry ->
+            val key=entry.repository.lowercase(java.util.Locale.ROOT)
+            val installed=recorded[key].orEmpty()
+            val seen=CatalogSchedule.prefs(context).getString("latest:"+key,"").orEmpty()
+            Card(colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerHigh)) {
+                Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                    Surface(color=MaterialTheme.colorScheme.secondaryContainer,shape=MaterialTheme.shapes.medium) { HomebrewArtwork(entry) }
+                    Text(entry.name,style=MaterialTheme.typography.titleMedium,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    Text(entry.category+" • "+entry.source,style=MaterialTheme.typography.labelSmall)
+                    if(installed.isNotEmpty()) Text("Recorded installed",color=MaterialTheme.colorScheme.primary,style=MaterialTheme.typography.labelMedium)
+                    if(installed.any { seen.isNotBlank() && it.tag!=seen }) Text("Release differs: "+seen,color=MaterialTheme.colorScheme.tertiary,style=MaterialTheme.typography.labelSmall)
+                    Button(onClick={details=entry},modifier=Modifier.fillMaxWidth()) { Text("Details") }
+                }
+            }
         }
     }
 }
