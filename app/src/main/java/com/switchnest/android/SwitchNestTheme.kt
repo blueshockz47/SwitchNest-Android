@@ -7,6 +7,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -21,8 +23,8 @@ private val Night = darkColorScheme(
     background = Color(0xFF0C111B), onBackground = Color(0xFFE8EEF5),
     surface = Color(0xFF121B28), onSurface = Color(0xFFE8EEF5),
     surfaceVariant = Color(0xFF253344), onSurfaceVariant = Color(0xFFB7C5D4),
-    surfaceContainer = Color(0xFF182230), surfaceContainerHigh = Color(0xFF202D3D),
-    outline = Color(0xFF8193A5), outlineVariant = Color(0xFF354457),
+    surfaceContainer = Color(0xFF182230), surfaceContainerHigh = Color(0xFF1C2938),
+    outline = Color(0xFF8193A5), outlineVariant = Color(0xFF3B4B5D),
     error = Color(0xFFFFB4AB), onError = Color(0xFF690005)
 )
 private val Day = lightColorScheme(
@@ -46,7 +48,7 @@ private val NestShapes = Shapes(
 private val NestTypography = Typography(
     headlineLarge = TextStyle(fontSize=32.sp,lineHeight=40.sp,fontWeight=FontWeight.Bold),
     headlineMedium = TextStyle(fontSize=26.sp,lineHeight=34.sp,fontWeight=FontWeight.SemiBold),
-    titleLarge = TextStyle(fontSize=22.sp,lineHeight=28.sp,fontWeight=FontWeight.SemiBold),
+    titleLarge = TextStyle(fontFamily=FontFamily.SansSerif,fontSize=22.sp,lineHeight=28.sp,fontWeight=FontWeight.SemiBold),
     titleMedium = TextStyle(fontSize=16.sp,lineHeight=24.sp,fontWeight=FontWeight.SemiBold),
     bodyLarge = TextStyle(fontSize=16.sp,lineHeight=24.sp),
     bodyMedium = TextStyle(fontSize=14.sp,lineHeight=21.sp),
@@ -60,4 +62,9 @@ fun SwitchNestTheme(mode: NestThemeMode, content: @Composable () -> Unit) {
         NestThemeMode.LIGHT -> false
     }
     MaterialTheme(colorScheme=if(dark) Night else Day, typography=NestTypography, shapes=NestShapes, content=content)
+}
+
+@Composable
+fun NestPageTitle(title:String,modifier:Modifier=Modifier) {
+    Text(title,modifier=modifier,style=MaterialTheme.typography.titleLarge,color=MaterialTheme.colorScheme.primary,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
 }
