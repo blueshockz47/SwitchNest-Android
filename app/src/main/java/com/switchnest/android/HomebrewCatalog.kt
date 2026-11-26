@@ -223,7 +223,7 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
     var message by remember { mutableStateOf("") }
     var snapshot by remember { mutableStateOf(CommunityCache.Snapshot(CommunityDiscovery.Result(emptyList(),emptyList(),emptyList()),0)) }
     val discovered = snapshot.result
-    LaunchedEffect(Unit) { snapshot = withContext(Dispatchers.IO) { CommunityCache.read(context) } }
+    LaunchedEffect(Unit) { snapshot = withContext(Dispatchers.IO) { CommunityCache.read(context) }; if(System.currentTimeMillis()-snapshot.checked>86400000L) { runCatching { withContext(Dispatchers.IO) { CommunityCache.refresh(context) } }.onSuccess { snapshot=it } } }
     var discovering by remember { mutableStateOf(false) }
     var showSources by remember { mutableStateOf(false) }
     val customSnapshot=custom.toList()
@@ -470,7 +470,9 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
             val seen=CatalogSchedule.prefs(context).getString("latest:"+key,"").orEmpty()
             OutlinedCard(onClick={details=entry},colors=CardDefaults.outlinedCardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerHigh),border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)) {
                 Column(Modifier.fillMaxWidth().padding(10.dp).heightIn(min=108.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                    Surface(color=MaterialTheme.colorScheme.secondaryContainer,shape=MaterialTheme.shapes.medium) { HomebrewArtwork(entry) }
+                    val tint=when(entry.category.lowercase()) { "emulation" -> androidx.compose.ui.graphics.Color(0xFFC084FC); "games" -> androidx.compose.ui.graphics.Color(0xFF54E6A6); "tools" -> androidx.compose.ui.graphics.Color(0xFF60A5FA); else -> MaterialTheme.colorScheme.tertiary }
+                    Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) { Text(when(entry.category.lowercase()) { "emulation" -> "🕹"; "games" -> "🎮"; "tools" -> "⚙"; "streaming" -> "▣"; "media" -> "♫"; else -> "◆" },color=tint); Text(entry.category.uppercase(),color=tint,style=MaterialTheme.typography.labelMedium) }
+                    Text(if(seen.isNotBlank()) "Release: "+seen else "Release not checked",style=MaterialTheme.typography.labelSmall)
                     Text(entry.name,style=MaterialTheme.typography.titleMedium,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     Text(entry.category+" • "+entry.source,style=MaterialTheme.typography.labelSmall)
                     if(installed.isNotEmpty()) Text("Recorded installed",color=MaterialTheme.colorScheme.primary,style=MaterialTheme.typography.labelMedium)
