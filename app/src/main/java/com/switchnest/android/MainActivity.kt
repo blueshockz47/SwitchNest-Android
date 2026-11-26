@@ -79,6 +79,10 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
     var port by remember { mutableStateOf("1337") }
     val context = LocalContext.current
     val center=remember { TransferCenterState(context.applicationContext) }
+    val endpointPrefs=remember { context.getSharedPreferences("last_ftp",0) }
+    var manual by rememberSaveable { mutableStateOf(false) }
+    var requestedEndpoint by remember { mutableStateOf("") }
+    LaunchedEffect(diagnostics,checking) { if(!checking && requestedEndpoint.isNotBlank() && diagnostics.startsWith("FTP service found at "+requestedEndpoint+";")) { endpointPrefs.edit().putString("endpoint",requestedEndpoint).apply();requestedEndpoint="" } }
     var showTransferHistory by remember { mutableStateOf(false) }
     val notificationPermission=androidx.activity.compose.rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     if(showTransferHistory) AlertDialog(onDismissRequest={showTransferHistory=false},title={Text("FTP transfer history")},text={
@@ -129,9 +133,9 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
         }
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
-                Text("SwitchNest", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
-                Text(if (tab == 0) "Android Edition" else tabs[tab], style = MaterialTheme.typography.titleMedium)
+            if(tab==0 || tab==3) Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                Text(if(tab==0) "SwitchNest" else "Settings", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
+                if(tab==0) Text("Android Edition", style = MaterialTheme.typography.titleMedium)
             }
             androidx.compose.animation.AnimatedVisibility(visible=center.running) { Card(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=4.dp)) {
                 Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
@@ -172,6 +176,16 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
                     Text(if(ip.isBlank()) "Waiting for FTP discovery" else "FTP address: $ip:$port")
                     Button(onClick=discover,enabled=hotspot.state==HotspotState.ACTIVE && !checking,modifier=Modifier.fillMaxWidth()) { Text(if(checking) "Checking…" else "Find My Switch IP") }
                     Text("Start the FTP server on your Switch 2 first.",style=MaterialTheme.typography.bodySmall)
+                    TextButton(onClick={manual=!manual},enabled=!center.running) { Text(if(manual) "Hide manual connection" else "Enter IP manually") }
+                    if(manual) {
+                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(value=ip,onValueChange={ip=it},label={Text("Switch IP")},singleLine=true,modifier=Modifier.weight(2f),enabled=!checking && !center.running)
+                            OutlinedTextField(value=port,onValueChange={port=it},label={Text("Port")},singleLine=true,modifier=Modifier.weight(1f),enabled=!checking && !center.running)
+                        }
+                        TextButton(enabled=!checking && !center.running && endpointPrefs.contains("endpoint"),onClick={val saved=endpointPrefs.getString("endpoint","").orEmpty();ip=saved.substringBefore(":");port=saved.substringAfter(":","1337")}) { Text("Use last successful address") }
+                        OutlinedButton(enabled=hotspot.state==HotspotState.ACTIVE && !checking && !center.running && ip.isNotBlank() && (port.toIntOrNull() ?: 0) in 1..65535,onClick={requestedEndpoint="$ip:$port";checkFtp(ip,port.toIntOrNull() ?: 0)}) { Text("Check FTP connection") }
+                        Text(diagnostics,style=MaterialTheme.typography.bodySmall)
+                    }
                     if(ip.isNotBlank() && hotspot.state==HotspotState.ACTIVE) OutlinedButton(onClick={tab=1},modifier=Modifier.fillMaxWidth()) { Text("Open FTP Manager") }
                 }
             }
