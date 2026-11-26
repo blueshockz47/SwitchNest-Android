@@ -410,14 +410,14 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
     var installedOnly by remember { mutableStateOf(false) }
     val recorded=remember(receipts) { receipts.groupBy { it.repo.lowercase(java.util.Locale.ROOT) to it.target }.values.mapNotNull { it.lastOrNull() }.filter { !it.removed }.groupBy { it.repo.lowercase(java.util.Locale.ROOT) } }
     val shown=remember(visible,installedOnly,recorded) { visible.filter { !installedOnly || recorded.containsKey(it.repository.lowercase(java.util.Locale.ROOT)) } }
-    LazyVerticalGrid(columns=if(grid) GridCells.Adaptive(150.dp) else GridCells.Fixed(1),modifier=Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+    var categoryMenu by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize()) {
+    Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) { Text("Homebrew Store + Manager",style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f)); TextButton(onClick={toolsExpanded=!toolsExpanded}) { Text("⋮") } }
+    LazyVerticalGrid(columns=if(grid) GridCells.Adaptive(150.dp) else GridCells.Fixed(1),modifier=Modifier.weight(1f).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(6.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
         item(span={GridItemSpan(maxLineSpan)}) {
             Column(verticalArrangement=Arrangement.spacedBy(2.dp)) {
-                Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) { Text("Homebrew Store + Manager",style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f)); TextButton(onClick={toolsExpanded=!toolsExpanded}) { Text("⋮") } }
                 OutlinedTextField(value=query,onValueChange={query=it},label={Text("Search homebrew")},singleLine=true,modifier=Modifier.fillMaxWidth(),trailingIcon={if(query.isNotEmpty()) TextButton(onClick={query=""}) { Text("Clear") }})
-                Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                    (listOf("All")+entries.map { it.category }.distinct().sorted()).forEach { item -> FilterChip(selected=category==item,onClick={category=item},label={Text(item)}) }
-                }
+                Box { OutlinedButton(onClick={categoryMenu=true}) { Text(if(category=="All") "All categories ▾" else "$category ▾") }; DropdownMenu(expanded=categoryMenu,onDismissRequest={categoryMenu=false}) { (listOf("All")+entries.map { it.category }.distinct().sorted()).forEach { item -> DropdownMenuItem(text={Text(item)},onClick={category=item;categoryMenu=false}) } } }
                 Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected=grid,onClick={grid=true;displayPrefs.edit().putBoolean("grid",true).apply()},label={Text("Grid")})
                     FilterChip(selected=!grid,onClick={grid=false;displayPrefs.edit().putBoolean("grid",false).apply()},label={Text("List")})
@@ -469,7 +469,7 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
             val installed=recorded[key].orEmpty()
             val seen=CatalogSchedule.prefs(context).getString("latest:"+key,"").orEmpty()
             Card(onClick={details=entry},colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerHigh)) {
-                Column(Modifier.padding(8.dp).heightIn(min=140.dp),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                Column(Modifier.padding(8.dp).heightIn(min=108.dp),verticalArrangement=Arrangement.spacedBy(3.dp)) {
                     Surface(color=MaterialTheme.colorScheme.secondaryContainer,shape=MaterialTheme.shapes.medium) { HomebrewArtwork(entry) }
                     Text(entry.name,style=MaterialTheme.typography.titleMedium,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     Text(entry.category+" • "+entry.source,style=MaterialTheme.typography.labelSmall)
@@ -479,5 +479,6 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
                 }
             }
         }
+    }
     }
 }
