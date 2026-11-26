@@ -89,6 +89,18 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
     val valid = !direct || (ssid.matches(Regex("DIRECT-[A-Za-z0-9]{2}-.+")) && ssid.toByteArray().size <= 32 && password.length in 8..63 && password.all { it.code in 32..126 })
     var tab by rememberSaveable { mutableStateOf(0) }
     val tabs = listOf("Home","FTP","Homebrew","Settings")
+    var showCredentials by remember(hotspot.state) { mutableStateOf(false) }
+    var guide by rememberSaveable { mutableStateOf(false) }
+    var advanced by rememberSaveable { mutableStateOf(false) }
+    var setup by rememberSaveable { mutableStateOf(false) }
+    if(setup) AlertDialog(onDismissRequest={setup=false},title={Text("Set up your hotspot")},text={
+        Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            Text("Choose a Wi-Fi name and password. Keep Wi-Fi enabled.")
+            OutlinedTextField(value=ssid,onValueChange={ssid=it},label={Text("Wi-Fi name (DIRECT-SN-…)")},singleLine=true)
+            OutlinedTextField(value=password,onValueChange={password=it},label={Text("Password (8–63 characters)")},singleLine=true,visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation())
+            Text("Verify internet isolation before connecting your console.")
+        }
+    },confirmButton={TextButton(enabled=valid && editable,onClick={prefs.edit().putBoolean("direct",direct).putString("ssid",ssid).putString("password",password).apply();setup=false;start()}) { Text("Save and start") }},dismissButton={TextButton(onClick={setup=false}) { Text("Cancel") }})
 
     Scaffold(bottomBar = {
         NavigationBar {
@@ -100,75 +112,48 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
         Column(Modifier.fillMaxSize().padding(padding)) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
                 Text("SwitchNest", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
-                Text(if (tab == 0) "Android Edition • ${BuildConfig.VERSION_NAME}" else tabs[tab], style = MaterialTheme.typography.titleMedium)
+                Text(if (tab == 0) "Android Edition" else tabs[tab], style = MaterialTheme.typography.titleMedium)
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 RetainedPage(tab == 0) {
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=16.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
             Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Offline Hotspot", style = MaterialTheme.typography.titleMedium)
-                    val statusColor = when(hotspot.state) {
-                        HotspotState.ACTIVE -> MaterialTheme.colorScheme.primary
-                        HotspotState.ERROR -> MaterialTheme.colorScheme.error
-                        HotspotState.STARTING -> MaterialTheme.colorScheme.tertiary
-                        HotspotState.OFF -> MaterialTheme.colorScheme.onSurfaceVariant
+                Column(Modifier.fillMaxWidth().padding(20.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                    Text("Offline Hotspot",style=MaterialTheme.typography.titleMedium)
+                    Text(when(hotspot.state) { HotspotState.ACTIVE -> "Hotspot active"; HotspotState.STARTING -> "Starting hotspot…"; HotspotState.ERROR -> "Unable to start hotspot"; HotspotState.OFF -> "Hotspot stopped" },style=MaterialTheme.typography.headlineSmall,color=if(hotspot.state==HotspotState.ACTIVE) MaterialTheme.colorScheme.primary else if(hotspot.state==HotspotState.ERROR) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+                    if(hotspot.state==HotspotState.ACTIVE) {
+                        Text(hotspot.ssid)
+                        OutlinedButton(onClick={showCredentials=!showCredentials},modifier=Modifier.fillMaxWidth()) { Text(if(showCredentials) "Hide Wi-Fi details" else "Show Wi-Fi details") }
+                        if(showCredentials) WifiCredentials(hotspot.ssid,hotspot.password)
                     }
-                    Text(hotspot.state.name, color = statusColor, style = MaterialTheme.typography.labelLarge)
-                    Text(hotspot.message)
-                    Text(hotspotIp.ifEmpty { "Gateway not detected" }, style = MaterialTheme.typography.headlineMedium)
-                    Text(if (direct) "Wi-Fi Direct" else "AndroidShare", style = MaterialTheme.typography.bodyMedium)
+                    if(hotspot.state==HotspotState.STARTING) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Button(modifier=Modifier.fillMaxWidth(),onClick={
+                        if(!editable) stop() else if(!valid) setup=true else { prefs.edit().putBoolean("direct",direct).putString("ssid",ssid).putString("password",password).apply();start() }
+                    }) { Text(if(editable) "Start Hotspot" else "Stop Hotspot") }
+                    if(hotspot.state==HotspotState.ERROR) TextButton(onClick={tab=3;advanced=true}) { Text("Troubleshoot connection") }
+                    Text("Verify internet isolation before connecting your console.",style=MaterialTheme.typography.bodySmall)
                 }
             }
-            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Nintendo Switch 2", style = MaterialTheme.typography.titleLarge)
-                    Text("FTP endpoint", style = MaterialTheme.typography.labelLarge)
-                    Text(if (ip.isBlank()) "Not discovered" else "$ip:$port", style = MaterialTheme.typography.titleMedium)
-                    Button(onClick = discover, enabled = hotspot.state == HotspotState.ACTIVE && !checking, modifier = Modifier.fillMaxWidth()) { Text("Find My Switch IP") }
-                    Text("Start the FTP server on your Switch 2 first.", style = MaterialTheme.typography.bodySmall)
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                    Text("Nintendo Switch 2",style=MaterialTheme.typography.titleLarge)
+                    Text(if(ip.isBlank()) "Waiting for FTP discovery" else "FTP address: $ip:$port")
+                    Button(onClick=discover,enabled=hotspot.state==HotspotState.ACTIVE && !checking,modifier=Modifier.fillMaxWidth()) { Text(if(checking) "Checking…" else "Find My Switch IP") }
+                    Text("Start the FTP server on your Switch 2 first.",style=MaterialTheme.typography.bodySmall)
+                    if(ip.isNotBlank() && hotspot.state==HotspotState.ACTIVE) OutlinedButton(onClick={tab=1},modifier=Modifier.fillMaxWidth()) { Text("Open FTP Manager") }
                 }
             }
             OutlinedCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Offline Hotspot", style = MaterialTheme.typography.titleMedium)
-                    if (hotspot.state == HotspotState.ACTIVE) {
-                        var showCredentials by remember { mutableStateOf(false) }
-                        OutlinedButton(onClick = { showCredentials = !showCredentials }) { Text(if (showCredentials) "Hide Wi-Fi credentials" else "Show Wi-Fi credentials") }
-                        if (showCredentials) WifiCredentials(hotspot.ssid, hotspot.password)
-                        Text("Internet isolation: client verification pending; not guaranteed by hotspot mode")
+                Column(Modifier.padding(12.dp)) {
+                    TextButton(onClick={guide=!guide},modifier=Modifier.fillMaxWidth()) { Text(if(guide) "Hide connection guide" else "Connection guide") }
+                    if(guide) {
+                        Text("1. Start the hotspot and verify that a test client cannot access the internet.")
+                        Text("2. Connect your Switch 2 to the Wi-Fi network. Set IP and DNS to Automatic, Proxy On, server "+hotspotIp.ifEmpty { "(start hotspot first)" }+", port 8080, authentication Off.")
+                        TextButton(enabled=hotspotIp.isNotEmpty(),onClick={context.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("Proxy IP",hotspotIp))}) { Text("Copy proxy IP") }
+                        Text("3. Start the FTP server on your Switch 2 and tap Find My Switch IP.")
                     }
-                    if (editable) {
-                        Row { RadioButton(selected = !direct, onClick = { direct = false }); Text("AndroidShare (working fallback)") }
-                        Row { RadioButton(selected = direct, onClick = { direct = true }); Text("Wi-Fi Direct (preferred)") }
-                        if (direct) {
-                            OutlinedTextField(value = ssid, onValueChange = { ssid = it }, label = { Text("Persistent SSID") }, singleLine = true)
-                            OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Password (8–63 ASCII characters)") }, singleLine = true, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
-                            Text("Keep Wi-Fi enabled. Gateway persistence passed on Xperia; other devices may differ. Verify isolation before connecting the console.")
-                        }
-                    }
-                    Button(onClick = { prefs.edit().putBoolean("direct", direct).putString("ssid", ssid).putString("password", password).apply(); start() }, enabled = editable && valid) { Text("Start hotspot") }
-                    OutlinedButton(onClick = stop, enabled = hotspot.state == HotspotState.ACTIVE || hotspot.state == HotspotState.STARTING) { Text("Stop hotspot") }
-                    Text("Hotspot runs in a foreground service while active.")
-                    if (hotspot.state == HotspotState.ACTIVE) {
-                        OutlinedButton(onClick = checkNetwork, enabled = !checking) { Text("DNS / network diagnostics") }
-                        Text("FTP discovery checks ports 1337 and 5000.")
-                        OutlinedTextField(value = ip, onValueChange = { ip = it }, label = { Text("Switch 2 IPv4 address") }, singleLine = true)
-                        OutlinedTextField(value = port, onValueChange = { port = it }, label = { Text("FTP port") }, singleLine = true)
-                        OutlinedButton(onClick = { checkFtp(ip, port.toIntOrNull() ?: 0) }, enabled = !checking) { Text("Check Switch FTP") }
-                        Text(diagnostics)
-                        OutlinedButton(onClick = detectHotspot) { Text("Detect hotspot IPv4") }
-                        Text("Hotspot IPv4: ${hotspotIp.ifEmpty { "Not detected" }}")
-                        Text("Switch 2 connection settings", style = MaterialTheme.typography.titleMedium)
-                        Text("IP and DNS: Automatic\nProxy: On\nServer: $hotspotIp\nPort: 8080\nAuthentication: Off")
-                        OutlinedButton(onClick = { context.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("Proxy IP", hotspotIp)) }, enabled = hotspotIp.isNotEmpty()) { Text("Copy proxy IP") }
-                        OutlinedButton(onClick = startHttp) { Text("Restart compatibility responder") }
-                        Text(httpStatus)
-                    }
-
                 }
             }
-
                     }
                 }
                 RetainedPage(tab == 1) {
@@ -194,8 +179,47 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
                 }
             }
 
+            OutlinedCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                    Text("Hotspot settings",style=MaterialTheme.typography.titleMedium)
+                    if (editable) {
+                        Row { RadioButton(selected = !direct, onClick = { direct = false }); Text("AndroidShare (working fallback)") }
+                        Row { RadioButton(selected = direct, onClick = { direct = true }); Text("Wi-Fi Direct (preferred)") }
+                        if (direct) {
+                            OutlinedTextField(value = ssid, onValueChange = { ssid = it }, label = { Text("Persistent SSID") }, singleLine = true)
+                            OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Password (8–63 ASCII characters)") }, singleLine = true, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+                            Text("Keep Wi-Fi enabled. Gateway persistence passed on Xperia; other devices may differ. Verify isolation before connecting the console.")
+                        }
+                    }
+
+                    if(!editable) Text("Stop the hotspot to change its configuration.")
+                    if(editable) Button(enabled=valid,onClick={prefs.edit().putBoolean("direct",direct).putString("ssid",ssid).putString("password",password).apply()}) { Text("Save hotspot settings") }
+                }
+            }
+            OutlinedCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick={advanced=!advanced}) { Text(if(advanced) "Hide advanced diagnostics" else "Advanced diagnostics") }
+                    if(advanced) {
+                        Text(hotspot.message)
+                        Text("Gateway: "+hotspotIp.ifEmpty { "Not detected" })
+                        if(hotspot.state==HotspotState.ACTIVE) {
+                        OutlinedButton(onClick = checkNetwork, enabled = !checking) { Text("DNS / network diagnostics") }
+                        Text("FTP discovery checks ports 1337 and 5000.")
+                        OutlinedTextField(value = ip, onValueChange = { ip = it }, label = { Text("Switch 2 IPv4 address") }, singleLine = true)
+                        OutlinedTextField(value = port, onValueChange = { port = it }, label = { Text("FTP port") }, singleLine = true)
+                        OutlinedButton(onClick = { checkFtp(ip, port.toIntOrNull() ?: 0) }, enabled = !checking) { Text("Check Switch FTP") }
+                        Text(diagnostics)
+                        OutlinedButton(onClick = detectHotspot) { Text("Detect hotspot IPv4") }
+                        Text("Hotspot IPv4: ${hotspotIp.ifEmpty { "Not detected" }}")
+
+                        OutlinedButton(onClick = startHttp) { Text("Restart compatibility responder") }
+                        Text(httpStatus)
+                        }
+                    }
+                }
+            }
                         Text("SwitchNest Android ${BuildConfig.VERSION_NAME}")
-                        Text("Phase 5.0E • ${BuildConfig.GIT_COMMIT}",style=MaterialTheme.typography.bodySmall)
+                        Text("Build • ${BuildConfig.GIT_COMMIT}",style=MaterialTheme.typography.bodySmall)
                     }
                 }
             }
