@@ -78,6 +78,15 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
     var ip by remember { mutableStateOf("") }
     var port by remember { mutableStateOf("1337") }
     val context = LocalContext.current
+    val center=remember { TransferCenterState(context.applicationContext) }
+    var showTransferHistory by remember { mutableStateOf(false) }
+    val notificationPermission=androidx.activity.compose.rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    if(showTransferHistory) AlertDialog(onDismissRequest={showTransferHistory=false},title={Text("FTP transfer history")},text={
+        Column(Modifier.heightIn(max=400.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            if(center.history.isEmpty()) Text("No recorded transfers")
+            center.history.forEach { Text(it,style=MaterialTheme.typography.bodySmall);HorizontalDivider() }
+        }
+    },confirmButton={TextButton(onClick={showTransferHistory=false}) { Text("Close") }},dismissButton={TextButton(enabled=!center.running,onClick={center.clear()}) { Text("Clear history") }})
     LaunchedEffect(hotspotIp) { ip = "" }
     LaunchedEffect(detectedIp) { if (detectedIp.isNotEmpty()) ip = detectedIp }
     LaunchedEffect(hotspot.state) { if (hotspot.state == HotspotState.ACTIVE) detectHotspot() else { ip = "" } }
@@ -123,6 +132,16 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
                 Text("SwitchNest", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
                 Text(if (tab == 0) "Android Edition" else tabs[tab], style = MaterialTheme.typography.titleMedium)
             }
+            if(center.running) Card(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=4.dp)) {
+                Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                    Text(center.label,style=MaterialTheme.typography.titleSmall)
+                    LinearProgressIndicator(progress={center.done.toFloat()/center.total.coerceAtLeast(1)},modifier=Modifier.fillMaxWidth())
+                    Row(verticalAlignment=Alignment.CenterVertically) {
+                        Text("${center.done} / ${center.total} processed",modifier=Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
+                        TextButton(onClick={tab=1;center.open()}) { Text("View transfer") }
+                    }
+                }
+            }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 RetainedPage(tab == 0) {
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=16.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
@@ -167,7 +186,7 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
                 }
                 RetainedPage(tab == 1) {
                     Column(Modifier.fillMaxSize().padding(12.dp)) {
-                        key(hotspotIp, ip, port, hotspot.state) { FtpBrowserPanel(hotspotIp, ip, port.toIntOrNull() ?: 0, hotspot.state == HotspotState.ACTIVE, { address, number -> ip=address; port=number.toString() }, discover, checking) }
+                        key(hotspotIp, ip, port, hotspot.state) { FtpBrowserPanel(hotspotIp, ip, port.toIntOrNull() ?: 0, hotspot.state == HotspotState.ACTIVE, { address, number -> ip=address; port=number.toString() }, discover, checking, center) }
                     }
                 }
                 RetainedPage(tab == 2) {
@@ -219,6 +238,10 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
                 Text("If FTP discovery fails, check that the Switch 2 FTP server is running and both devices use the same hotspot.")
                 TextButton(onClick={guide=true;tab=0}) { Text("Open connection guide") }
             }
+            Text("Transfers",style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary)
+            OutlinedButton(onClick={showTransferHistory=true},modifier=Modifier.fillMaxWidth()) { Text("FTP transfer history") }
+            if(Build.VERSION.SDK_INT>=33) OutlinedButton(onClick={notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)},modifier=Modifier.fillMaxWidth()) { Text("Allow transfer notifications") }
+            Text("Transfers continue while navigating tabs. Closing or recreating the app may interrupt them.",style=MaterialTheme.typography.bodySmall)
             Text("Application",style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary)
             SettingsSection("About SwitchNest","Version "+BuildConfig.VERSION_NAME,aboutSettings,{aboutSettings=!aboutSettings}) {
                 Text("SwitchNest Android",style=MaterialTheme.typography.titleLarge)
