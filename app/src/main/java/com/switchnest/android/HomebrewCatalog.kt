@@ -455,7 +455,7 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
 
                 if(shown.isEmpty()) {
                     Text("No matching projects")
-                    TextButton(onClick={query="";category="All";installedOnly=false}) { Text("Clear filters") }
+                    TextButton(onClick={query="";category="All"}) { Text("Clear filters") }
                 }
             }
         }
