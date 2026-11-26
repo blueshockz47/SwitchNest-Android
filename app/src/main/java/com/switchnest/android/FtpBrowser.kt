@@ -194,8 +194,6 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
     var localQuery by remember { mutableStateOf("") }
     var remoteQuery by remember { mutableStateOf("") }
     var bySize by remember { mutableStateOf(false) }
-    var localLimit by remember(localPath, localQuery, bySize) { mutableIntStateOf(50) }
-    var remoteLimit by remember(remotePath, remoteQuery, bySize) { mutableIntStateOf(50) }
     val localVisible = remember(local, localQuery, bySize) { BrowserPresentation.entries(local, localQuery, bySize) }
     val remoteVisible = remember(remote, remoteQuery, bySize) { BrowserPresentation.entries(remote, remoteQuery, bySize) }
     var localStatus by remember { mutableStateOf("Choose a phone folder") }
@@ -212,9 +210,9 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             val cols = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_SIZE)
             val rows = mutableListOf<BrowserEntry>()
             context.contentResolver.query(children, cols, null, null, null)?.use { cursor ->
-                while (cursor.moveToNext()) rows.add(BrowserEntry(cursor.getString(1).orEmpty(), cursor.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR, cursor.getLong(3), cursor.getString(0)))
+                while (cursor.moveToNext()) rows.add(BrowserEntry(cursor.getString(1).orEmpty(), cursor.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR, if(cursor.isNull(3)) -1L else cursor.getLong(3), cursor.getString(0)))
             } ?: error("Folder unavailable")
-            rows.sortedWith(compareBy<BrowserEntry> { !it.directory }.thenBy { it.name.lowercase() })
+            rows
         } }
         local = result.getOrDefault(emptyList())
         localStatus = result.fold({ "${it.size} entries" }, { it.message ?: "Cannot open folder" })
@@ -239,15 +237,7 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
         status = "Loading..."
         scope.launch {
             val result = withContext(Dispatchers.IO) { runCatching {
-                fun ipv4(value: String): InetAddress {
-                    val parts = value.split('.')
-                    require(parts.size == 4 && parts.all { it.isNotEmpty() && it.all { ch -> ch in '0'..'9' } && (it.toIntOrNull() ?: -1) in 0..255 })
-                    return InetAddress.getByAddress(parts.map { it.toInt().toByte() }.toByteArray())
-                }
-                val source = ipv4(sourceIp)
-                val target = ipv4(targetIp)
-                val iface = NetworkInterfaceLookup.find(source) ?: error("Hotspot interface unavailable")
-                require(HotspotDiscovery.hosts(source.address, iface.networkPrefixLength.toInt()).any { it.contentEquals(target.address) }) { "Target outside hotspot subnet" }
+                val (source,target)=endpoints()
                 FtpBrowser.list(source, target, port, path)
             } }
             result.onSuccess { remotePath = path; remote = it; loadedPath = path }.onFailure { loadedPath = null }
@@ -280,18 +270,19 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
     var batchHistory by remember { mutableStateOf(emptyList<String>()) }
     val endpointKey="$sourceIp:$targetIp:$port"
     fun transferBatch(destination:String?=null, sourceTree:Uri?=tree, phoneFolder:String?=localPath.lastOrNull()) {
-        if (!active || busy || queue.isEmpty() || (destination==null && loadedPath != remotePath)) return
+        if (!active || busy || queue.isEmpty() || queue.any { it.upload != queue.first().upload } || (destination==null && loadedPath != remotePath)) return
         val root = sourceTree ?: return
         val folder = phoneFolder ?: return
         val path = destination ?: remotePath
         customBatch = destination != null
         batchRoot=root;batchFolder=folder;batchPath=path;batchEndpoint=endpointKey
-        batchBytes=queue.fold(0L) { sum,item -> if(sum<0 || item.entry.directory || item.entry.size<0 || Long.MAX_VALUE-sum<item.entry.size) -1L else sum+item.entry.size }
+        batchBytes=TransferBatchPolicy.totalBytes(queue)
         completedBytes=0L;batchStarted=android.os.SystemClock.elapsedRealtime()
         busy = true
         results.clear()
         stopQueue = false
         batchTotal = queue.size
+        val queueDirectionUpload=queue.first().upload
         scope.launch {
           while (queue.isNotEmpty() && !stopQueue) {
             val item = queue.removeAt(0)
@@ -344,8 +335,7 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
           if(queue.isNotEmpty()) { queue.forEach { results.add(QueueResult(it,false,"Not transferred")) };queue.clear() }
           batchHistory=(listOf("${results.count { it.success }} completed • ${results.count { !it.success }} unsuccessful • $path")+batchHistory).take(20)
           busy = false
-          localRefresh++
-          load(remotePath)
+          if(queueDirectionUpload) { if(path==remotePath) load(remotePath) } else { if(root==tree && folder==localPath.lastOrNull()) localRefresh++ }
         }
     }
     var operation by remember { mutableStateOf("") }
@@ -527,7 +517,7 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
             TextButton(onClick={gridView=!gridView;viewPrefs.edit().putBoolean("grid",gridView).apply()}) { Text(if(gridView) "List" else "Grid") }
         }
         if(queue.isNotEmpty() && !busy) {
-            val bytes=queue.fold(0L) { total,item -> if(total<0 || item.entry.directory || item.entry.size<0 || Long.MAX_VALUE-total<item.entry.size) -1L else total+item.entry.size }
+            val bytes=TransferBatchPolicy.totalBytes(queue)
             Text("${queue.size} selected • "+if(bytes<0) "Total size not calculated" else BrowserPresentation.size(bytes),style=MaterialTheme.typography.bodySmall)
         }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
@@ -670,21 +660,21 @@ fun FtpBrowserPanel(sourceIp: String, targetIp: String, port: Int, active: Boole
                 }
                 if (!busy) Button(onClick = { transferBatch() }, enabled = active && tree != null && loadedPath == remotePath) { Text("Start queue") }
             }
-            if (busy && monitor != null) OutlinedButton(onClick = { stopQueue = true; monitor?.cancel() }) { Text("Stop batch") }
+            if (busy && batchTotal>0 && results.size<batchTotal) OutlinedButton(onClick = { stopQueue = true; monitor?.cancel() }) { Text("Stop batch") }
             results.filter { it.success }.forEach { done -> Text("Completed • "+done.item.entry.name) }
             results.filter { !it.success }.forEach { failure ->
                 Text(failure.item.entry.name + ": " + failure.message + if(failure.item.entry.directory) " • Partial folder may remain; inspect destination before retrying." else "")
             }
-            if (!busy && active && batchEndpoint==endpointKey && batchRoot!=null && batchFolder!=null && batchPath!=null && results.any { !it.success && !it.item.entry.directory }) OutlinedButton(onClick = {
+            if (!busy && active && batchEndpoint==endpointKey && batchRoot!=null && batchFolder!=null && batchPath!=null && TransferBatchPolicy.retryable(results).isNotEmpty()) OutlinedButton(onClick = {
                 val root=batchRoot;val folder=batchFolder;val path=batchPath
-                val failed=results.filter { !it.success && !it.item.entry.directory }.map { it.item }
+                val failed=TransferBatchPolicy.retryable(results)
                 queue.clear();queue.addAll(failed);transferBatch(path,root,folder)
             }) { Text("Retry failed files to same destination") }
             if(batchHistory.isNotEmpty()) {
                 Text("Recent batches (this session)",style=MaterialTheme.typography.titleSmall)
                 batchHistory.forEach { Text(it,style=MaterialTheme.typography.bodySmall) }
             }
-            if (!busy && (queue.isNotEmpty() || results.isNotEmpty())) TextButton(onClick = { queue.clear(); results.clear(); batchTotal = 0; customBatch=false;batchHistory=emptyList();batchRoot=null;batchFolder=null;batchPath=null }) { Text("Clear queue and history") }
+            if (!busy && (queue.isNotEmpty() || results.isNotEmpty() || batchHistory.isNotEmpty())) TextButton(onClick = { queue.clear(); results.clear(); batchTotal = 0; customBatch=false;batchHistory=emptyList();batchRoot=null;batchFolder=null;batchPath=null }) { Text("Clear queue and history") }
 
 
         }
@@ -768,4 +758,11 @@ private fun BatchByteProgress(total:Long,completed:Long,task:TransferMonitor?,st
             if(total>bytes) Text("Estimated remaining: "+((total-bytes)/speed).toLong()+" s")
         }
     } else Text("Overall byte total unavailable; tracking items instead")
+}
+
+object TransferBatchPolicy {
+    fun totalBytes(items:List<QueueItem>):Long = items.fold(0L) { total,item ->
+        if(total<0 || item.entry.directory || item.entry.size<0 || Long.MAX_VALUE-total<item.entry.size) -1L else total+item.entry.size
+    }
+    fun retryable(results:List<QueueResult>):List<QueueItem> = results.filter { !it.success && !it.item.entry.directory }.map { it.item }
 }
