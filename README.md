@@ -1,47 +1,90 @@
-# SwitchNest Android
+<div align="center">
+  <img src="124fb2eb-6472-4c4d-b558-d30eabd54953.png" width="112" alt="SwitchNest icon">
+  <h1>SwitchNest Android</h1>
+  <p><strong>Keep your phone online. Keep your Switch 2 offline.</strong></p>
+  <p>Offline hotspot · FTP Manager · Homebrew Store + Manager</p>
+  <img src="https://img.shields.io/badge/Android-10%2B-16834C" alt="Android 10+">
+  <img src="https://img.shields.io/badge/Version-1.0.0--RC15-16834C" alt="RC15">
+  <img src="https://img.shields.io/badge/Status-Release%20candidate-orange" alt="Release candidate">
+</div>
 
-Native Android companion for Nintendo Switch 2 homebrew workflows.
+SwitchNest is an Android companion designed to let your phone access the internet while your Nintendo Switch 2 uses a local-only wireless connection for file transfers and homebrew management. No root or developer mode is required for the intended workflow.
 
-**Version: 1.0.0-beta.1 — release candidate, not yet a public stable release.**
+> **Important:** Offline operation is the design goal, not a verified security guarantee on every device. Verify client internet isolation (IPv4 and IPv6) before connecting your console. A failed internet connection test alone is insufficient.
+
+## Download
+
+**[Download RC15 (GitHub Actions artifact)](https://github.com/blueshockz47/SwitchNest-Android/actions/runs/45920314942#artifacts)**
+
+This is a release candidate, not a public stable release. GitHub sign-in and repository access are required. Extract the artifact and open the APK on your Android phone. Allow installation from that source if prompted.
 
 ## Features
 
-- Local-only hotspot using Wi-Fi Direct or Android LocalOnlyHotspot (AndroidShare).
-- FTP Manager with phone and console browsing, file and recursive folder transfers, queue, cancellation, progress and ETA when sizes are known.
-- Homebrew Manager with curated and community catalogs, GitHub release browsing, NRO/ZIP staging, installation, verified backups and guarded updates/removal.
-- Optional daily catalog checks and prerelease monitoring; no automatic installations.
-- Dark/light themes and responsive layout.
+| Feature | What it does |
+| --- | --- |
+| Offline Hotspot | Creates a local network using Wi-Fi Direct or Android LocalOnlyHotspot. |
+| FTP Manager | Browse phone and Switch 2 files, select multiple items, transfer files and folders, monitor progress, and manage remote files. |
+| Homebrew Store + Manager | Browse community projects, check GitHub releases, download NRO files and install compatible homebrew via FTP. ZIP-only downloads are saved for manual installation. |
+| PC Hotspot | Optional mode for using an existing SwitchNest AIO PC hotspot while the phone accesses the internet. |
+| Appearance | Dark/light themes, matching list browsers, adaptive launcher icon. |
+
+## Getting started
+
+### 1. Start the offline hotspot
+
+- Keep your phone connected to mobile data or Wi-Fi.
+- Open SwitchNest, grant requested nearby Wi-Fi permissions, and select **Start Hotspot**.
+- Use a separate test client to verify that the hotspot does not provide internet access over IPv4 or IPv6. Confirm your phone still has internet access.
+- If isolation cannot be verified, do not connect the console.
+
+### 2. Connect your Switch 2
+
+Join the hotspot shown in SwitchNest using its displayed credentials. Follow the in-app **Connection guide** if the initial connection test fails. The local compatibility proxy settings, when needed, are:
+
+| Setting | Value |
+| --- | --- |
+| IP address | Automatic |
+| DNS | Automatic |
+| Proxy | On |
+| Server | Gateway shown in SwitchNest |
+| Port | 8080 |
+| Authentication | Off |
+
+The local compatibility response is not proof of internet isolation.
+
+### 3. Manage your files
+
+Start a compatible FTP server on your Switch 2. Press **Find My Switch IP** or enter the FTP address and port manually. Open **FTP Manager**, connect, and use **Choose Folder** to grant access to a phone folder. Press **Select** for multiple items.
+
+### 4. Browse and install homebrew
+
+Open **Homebrew Store + Manager**, choose a trusted project, and browse releases. Select a compatible NRO asset and follow the download and installation prompts. ZIP-only assets are downloaded for manual installation. A successful installation confirms file transfer, not launch compatibility.
+
+## Optional: PC Hotspot mode
+
+Open **Settings → Advanced Settings → PC Hotspot**. Join the existing SwitchNest AIO hotspot and connect to the console FTP server. Keep mobile data enabled if needed for internet access. Verify that the PC hotspot isolates the console before use. Avoid simultaneous writes to the same console files from multiple clients.
 
 ## Requirements
 
-Android 10 (API 29) or newer; Wi-Fi Direct support varies by device. No root or developer mode required for the intended workflow. A running compatible FTP server on the console is required. The app does not install exploits or send payloads.
+- Android 10 or newer; hotspot support varies by device.
+- A Switch 2 with an already working compatible FTP server.
+- Internet access on the phone for homebrew downloads.
+- No exploit installation, payload sending, USB bridge or 90DNS service is provided.
 
-## Installation
+## Safety and compatibility
 
-1. Sign in to GitHub with repository access and open the successful Android CI run under Actions.
-2. Download the APK artifact, extract the archive and open the APK on Android.
-3. Allow installation from that source if prompted. Only install builds you trust.
-4. Grant nearby Wi-Fi permissions (or location permission on older Android versions) when requested.
-5. Choose the hotspot backend, configure credentials and start the hotspot.
-6. Join the displayed network on the console. If needed, use the displayed local compatibility proxy settings.
-7. Start the console FTP server, discover its address or enter it manually, then connect in FTP Manager.
-8. Choose a phone folder through Android's storage picker.
+- Host Wi-Fi and mobile data coexistence have been reported working on Xperia 1 IV; broader device compatibility and complete client isolation are not established.
+- FTP is unencrypted. Use trusted local networks and verify the console address.
+- Back up important files. Interrupted transfers or installations may leave partial files or folders.
+- Homebrew is third-party software. Published SHA-256 digests are checked when available, but do not establish publisher trust.
+- Guarded updates, backups and recovery are available for supported installations. Release differences do not necessarily indicate newer versions.
+- CI APKs may be debug-signed; updates require the same signing key. Back up app data before uninstalling.
+- Background checks depend on Android scheduling and permissions.
 
-CI builds may use debug signing. An APK signed with a different key cannot update an existing installation in place. Back up important app data before uninstalling.
+## Feedback and development
 
-## Safety and limitations
+Report device model, Android version, app version, connection mode and reproduction steps. Remove passwords, private network details and other sensitive information from logs and screenshots.
 
-- Wi-Fi Direct and LocalOnlyHotspot behavior is device dependent. Host Wi-Fi/5G coexistence was reported working on Xperia 1 IV; complete client IPv4/IPv6 internet isolation is not established. Do not rely on this app as a security boundary or guarantee against console updates.
-- FTP is unencrypted. Use a trusted local network and verify the console address.
-- Existing files are not intentionally overwritten. Interrupted folder transfers or first-time installations can leave partial destination files or directories.
-- Homebrew archives are third-party software. SHA-256 is checked against a published digest when available; this does not establish publisher trust.
-- Update/removal supports guarded NRO transactions; parked backup files may remain. Release differences are not necessarily newer versions.
-- Artwork is an optional GitHub owner avatar, not application-specific artwork.
-- Background checks depend on Android scheduling, connectivity and notification permissions.
-- No payload loader, USB bridge or 90DNS functionality is included.
+Built with Kotlin, Jetpack Compose, Java 17 and Android SDK 35. See the [acceptance checklist](BETA-TESTING.md) for release validation.
 
-## Development
-
-Kotlin, Jetpack Compose, Java 17, Android SDK 35. Use the repository Android CI workflow for unit tests and APK builds. See [beta acceptance checklist](BETA-TESTING.md).
-
-Independent project; not affiliated with Nintendo.
+Independent community project. Not affiliated with or endorsed by Nintendo.
