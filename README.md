@@ -4,8 +4,8 @@
   <p><strong>Keep your phone online. Keep your Switch 2 offline.</strong></p>
   <p>Offline hotspot · FTP Manager · Homebrew Store + Manager</p>
   <img src="https://img.shields.io/badge/Android-10%2B-16834C" alt="Android 10+">
-  <img src="https://img.shields.io/badge/Version-1.0.0--RC15-16834C" alt="RC15">
-  <img src="https://img.shields.io/badge/Status-Release%20candidate-orange" alt="Release candidate">
+  <img src="https://img.shields.io/badge/Version-1.0.0--Beta--stable-16834C" alt="Beta-stable">
+  <img src="https://img.shields.io/badge/Status-Beta-orange" alt="Release candidate">
 </div>
 
 SwitchNest is an Android companion designed to let your phone access the internet while your Nintendo Switch 2 uses a local-only wireless connection for file transfers and homebrew management. No root or developer mode is required for the intended workflow.
@@ -14,9 +14,11 @@ SwitchNest is an Android companion designed to let your phone access the interne
 
 ## Download
 
-**[Download RC15 (GitHub Actions artifact)](https://github.com/blueshockz47/SwitchNest-Android/actions/runs/45920314942#artifacts)**
+**[Download SwitchNest Android — Releases](https://github.com/blueshockz47/SwitchNest-Android/releases)**
 
-This is a release candidate, not a public stable release. GitHub sign-in and repository access are required. Extract the artifact and open the APK on your Android phone. Allow installation from that source if prompted.
+Until the first release is published, use the [Android CI build page](https://github.com/blueshockz47/SwitchNest-Android/actions).
+
+This is a beta release, not a guarantee of production stability. GitHub Actions artifacts require sign-in and repository access. Extract the artifact if needed and open the APK on your Android phone. Allow installation from that source if prompted.
 
 ## Features
 
