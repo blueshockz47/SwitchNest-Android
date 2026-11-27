@@ -70,6 +70,7 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var releaseEntry by remember { mutableStateOf<HomebrewEntry?>(null) }
+    var installationSuccess by remember { mutableStateOf<Pair<String,String>?>(null) }
     var release by remember { mutableStateOf<HomebrewRelease?>(null) }
     var releaseError by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
@@ -156,6 +157,7 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
         val item = staged ?: return
         if (!active || install != null || download != null) return
         val identity = stagedIdentity ?: return
+        val displayName = releaseEntry?.takeIf { it.repository.equals(identity.first,true) }?.name ?: identity.first.substringAfterLast("/")
         val previous = receipts.lastOrNull { it.repo.equals(identity.first,true) && it.target == "$targetIp:$port" }
         val task = InstallProgress()
         val token = connectionToken
@@ -178,6 +180,12 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
             installedCount = task.completed.get()
             downloadMessage = result.fold({ it }, { "Installation stopped after ${task.completed.get()} files: " + (it.message ?: "FTP error") + ". Completed files remain on Switch." })
             install = null
+            if(result.isSuccess) {
+                installationSuccess = displayName to result.getOrThrow()
+                releaseEntry = null
+                selectedAsset = null
+                confirmedAsset = null
+            }
         }
     }
     fun browseHistory(entry: HomebrewEntry, page: Int) {
@@ -338,6 +346,15 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
     }, confirmButton = { TextButton(enabled = !receiptBusy,onClick = { showInstalled = false }) { Text("Close") } })
     if (confirmUpdate) AlertDialog(onDismissRequest = { confirmUpdate = false }, title = { Text("Update recorded homebrew?") }, text = { Text("Close the homebrew on the console first. Only NRO files in a matching package layout can be replaced. Non-NRO files must be unchanged. Original files and a verified backup are retained. Confirm this is the correct console.") }, confirmButton = { TextButton(onClick = { confirmUpdate = false; startInstall(true) }, enabled = active && install == null) { Text("Update") } }, dismissButton = { TextButton(onClick = { confirmUpdate = false }) { Text("Cancel") } })
     if (confirmInstall) AlertDialog(onDismissRequest = { confirmInstall = false }, title = { Text("Install to Switch 2?") }, text = { Text("Destination: $targetIp:$port /switch/\nPackage folders will be preserved under /switch/. Existing files will not be overwritten. A failed installation may leave completed files and folders.") }, confirmButton = { TextButton(onClick = { startInstall() }, enabled = active && install == null) { Text("Install") } }, dismissButton = { TextButton(onClick = { confirmInstall = false }) { Text("Cancel") } })
+    installationSuccess?.let { (name, detail) ->
+        AlertDialog(onDismissRequest={installationSuccess=null},
+            title={Text("Installation Successful",color=MaterialTheme.colorScheme.primary)},
+            text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                Text("$name has been successfully installed to your Switch 2.")
+                Text(detail,style=MaterialTheme.typography.bodySmall)
+            }},
+            confirmButton={Button(onClick={installationSuccess=null}) { Text("OK") }})
+    }
     releaseEntry?.let { entry ->
         if (selectedAsset != null) {
             val asset = selectedAsset!!
