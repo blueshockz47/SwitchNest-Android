@@ -1,0 +1,5 @@
+<resources>
+    <style name="SwitchNestLaunchTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0C111B</item>
+    </style>
+</resources>
