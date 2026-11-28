@@ -20,6 +20,13 @@ SwitchNest is an Android companion designed to let your phone access the interne
 
 Download the APK directly to your Android phone, open it and allow installation from that source if prompted. This is a beta release.
 
+## SwitchNest in Action
+
+<div align="center">
+  <img src="https://raw.githubusercontent.com/blueshockz47/SwitchNest-Android/develop/IMG_8070.jpeg" width="780" alt="SwitchNest Android hotspot active alongside a successful Switch 2 connection test">
+  <p><em>Real hardware demonstration: SwitchNest hotspot active, phone displaying 5G, and Switch 2 reporting a successful connection. Internet isolation must be verified separately.</em></p>
+</div>
+
 ## Features
 
 | Feature | What it does |
