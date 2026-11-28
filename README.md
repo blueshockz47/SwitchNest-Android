@@ -1,8 +1,10 @@
 <div align="center">
-  <img src="124fb2eb-6472-4c4d-b558-d30eabd54953.png" width="112" alt="SwitchNest icon">
+  <img src="https://raw.githubusercontent.com/blueshockz47/SwitchNest-Android/develop/124fb2eb-6472-4c4d-b558-d30eabd54953.png" width="112" alt="SwitchNest icon">
   <h1>SwitchNest Android</h1>
   <p><strong>Keep your phone online. Keep your Switch 2 offline.</strong></p>
   <p>Offline hotspot · FTP Manager · Homebrew Store + Manager</p>
+  <p><a href="https://github.com/blueshockz47/SwitchNest-Android/releases/download/v1.0.0-Beta-stable/SwitchNest-Android-v1.0.0-Beta-stable.apk"><img src="https://img.shields.io/badge/Download_APK-Beta--stable-16834C?style=for-the-badge&logo=android&logoColor=white" alt="Download APK"></a></p>
+  <p><a href="#getting-started">Quick start</a> · <a href="#features">Features</a> · <a href="https://github.com/blueshockz47/SwitchNest-Android/issues">Report an issue</a></p>
   <img src="https://img.shields.io/badge/Android-10%2B-16834C" alt="Android 10+">
   <img src="https://img.shields.io/badge/Version-1.0.0--Beta--stable-16834C" alt="Beta-stable">
   <img src="https://img.shields.io/badge/Status-Beta-orange" alt="Release candidate">
@@ -14,11 +16,9 @@ SwitchNest is an Android companion designed to let your phone access the interne
 
 ## Download
 
-**[Download SwitchNest Android — Releases](https://github.com/blueshockz47/SwitchNest-Android/releases)**
+**[Download SwitchNest Android v1.0.0-Beta-stable (.apk)](https://github.com/blueshockz47/SwitchNest-Android/releases/download/v1.0.0-Beta-stable/SwitchNest-Android-v1.0.0-Beta-stable.apk)** · [Release notes](https://github.com/blueshockz47/SwitchNest-Android/releases/tag/v1.0.0-Beta-stable)
 
-Until the first release is published, use the [Android CI build page](https://github.com/blueshockz47/SwitchNest-Android/actions).
-
-This is a beta release, not a guarantee of production stability. GitHub Actions artifacts require sign-in and repository access. Extract the artifact if needed and open the APK on your Android phone. Allow installation from that source if prompted.
+Download the APK directly to your Android phone, open it and allow installation from that source if prompted. This is a beta release.
 
 ## Features
 
@@ -87,6 +87,6 @@ Open **Settings → Advanced Settings → PC Hotspot**. Join the existing Switch
 
 Report device model, Android version, app version, connection mode and reproduction steps. Remove passwords, private network details and other sensitive information from logs and screenshots.
 
-Built with Kotlin, Jetpack Compose, Java 17 and Android SDK 35. See the [acceptance checklist](BETA-TESTING.md) for release validation.
+Built with Kotlin, Jetpack Compose, Java 17 and Android SDK 35. See the [acceptance checklist](https://github.com/blueshockz47/SwitchNest-Android/blob/develop/BETA-TESTING.md) for release validation.
 
 Independent community project. Not affiliated with or endorsed by Nintendo.
