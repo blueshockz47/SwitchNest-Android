@@ -27,6 +27,31 @@ Download the APK directly to your Android phone, open it and allow installation 
   <p><em>Real hardware demonstration: SwitchNest hotspot active, phone displaying 5G, and Switch 2 reporting a successful connection. Internet isolation must be verified separately.</em></p>
 </div>
 
+## App Screenshots
+
+<div align="center">
+  <p>
+    <a href="https://github.com/blueshockz47/SwitchNest-Android/blob/develop/Screenshot_20261127-094156.png"><img src="https://raw.githubusercontent.com/blueshockz47/SwitchNest-Android/develop/Screenshot_20261127-094156.png" width="30%" alt="SwitchNest Android screenshot 1"></a>
+    <a href="https://github.com/blueshockz47/SwitchNest-Android/blob/develop/Screenshot_20261127-094547.png"><img src="https://raw.githubusercontent.com/blueshockz47/SwitchNest-Android/develop/Screenshot_20261127-094547.png" width="30%" alt="SwitchNest Android screenshot 2"></a>
+    <a href="https://github.com/blueshockz47/SwitchNest-Android/blob/develop/Screenshot_20261127-094551.png"><img src="https://raw.githubusercontent.com/blueshockz47/SwitchNest-Android/develop/Screenshot_20261127-094551.png" width="30%" alt="SwitchNest Android screenshot 3"></a>
+  </p>
+  <p>
+    <a href="https://github.com/blueshockz47/SwitchNest-Android/blob/develop/Screenshot_20261127-094616.png"><img src="https://raw.githubusercontent.com/blueshockz47/SwitchNest-Android/develop/Screenshot_20261127-094616.png" width="30%" alt="SwitchNest Android screenshot 4"></a>
+    <a href="https://github.com/blueshockz47/SwitchNest-Android/blob/develop/Screenshot_20261127-094657.png"><img src="https://raw.githubusercontent.com/blueshockz47/SwitchNest-Android/develop/Screenshot_20261127-094657.png" width="30%" alt="SwitchNest Android screenshot 5"></a>
+    <a href="https://github.com/blueshockz47/SwitchNest-Android/blob/develop/Screenshot_20261127-094723.png"><img src="https://raw.githubusercontent.com/blueshockz47/SwitchNest-Android/develop/Screenshot_20261127-094723.png" width="30%" alt="SwitchNest Android screenshot 6"></a>
+  </p>
+  <p>
+    <a href="https://github.com/blueshockz47/SwitchNest-Android/blob/develop/Screenshot_20261127-094735.png"><img src="https://raw.githubusercontent.com/blueshockz47/SwitchNest-Android/develop/Screenshot_20261127-094735.png" width="30%" alt="SwitchNest Android screenshot 7"></a>
+    <a href="https://github.com/blueshockz47/SwitchNest-Android/blob/develop/Screenshot_20261127-094800.png"><img src="https://raw.githubusercontent.com/blueshockz47/SwitchNest-Android/develop/Screenshot_20261127-094800.png" width="30%" alt="SwitchNest Android screenshot 8"></a>
+    <a href="https://github.com/blueshockz47/SwitchNest-Android/blob/develop/Screenshot_20261127-094906.png"><img src="https://raw.githubusercontent.com/blueshockz47/SwitchNest-Android/develop/Screenshot_20261127-094906.png" width="30%" alt="SwitchNest Android screenshot 9"></a>
+  </p>
+  <p>
+    <a href="https://github.com/blueshockz47/SwitchNest-Android/blob/develop/Screenshot_20261127-094928.png"><img src="https://raw.githubusercontent.com/blueshockz47/SwitchNest-Android/develop/Screenshot_20261127-094928.png" width="30%" alt="SwitchNest Android screenshot 10"></a>
+    <a href="https://github.com/blueshockz47/SwitchNest-Android/blob/develop/Screenshot_20261127-094935.png"><img src="https://raw.githubusercontent.com/blueshockz47/SwitchNest-Android/develop/Screenshot_20261127-094935.png" width="30%" alt="SwitchNest Android screenshot 11"></a>
+    <a href="https://github.com/blueshockz47/SwitchNest-Android/blob/develop/Screenshot_20261127-094953.png"><img src="https://raw.githubusercontent.com/blueshockz47/SwitchNest-Android/develop/Screenshot_20261127-094953.png" width="30%" alt="SwitchNest Android screenshot 12"></a>
+  </p>
+</div>
+
 ## Features
 
 | Feature | What it does |
