@@ -122,3 +122,11 @@ Report device model, Android version, app version, connection mode and reproduct
 Built with Kotlin, Jetpack Compose, Java 17 and Android SDK 35. See the [acceptance checklist](https://github.com/blueshockz47/SwitchNest-Android/blob/develop/BETA-TESTING.md) for release validation.
 
 Independent community project. Not affiliated with or endorsed by Nintendo.
+
+## License
+
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+
+Copyright © 2026 SwitchNest Android contributors. Original application code is licensed under the GNU General Public License, version 3. See [LICENSE](LICENSE). Third-party components retain their respective licenses. The software is provided without warranty, as described in the license.
+
+Application source is available on the [develop branch](https://github.com/blueshockz47/SwitchNest-Android/tree/develop).
