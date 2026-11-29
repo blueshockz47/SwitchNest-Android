@@ -1,0 +1,442 @@
+package com.switchnest.android
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.NetworkInterface
+import java.net.Inet4Address
+import java.net.DatagramSocket
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import kotlinx.coroutines.launch
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+
+object Foundation {
+    val modules = listOf("Offline Hotspot", "FTP Manager", "Homebrew Manager")
+    const val connectionStatus = "Not connected"
+}
+enum class HotspotState { OFF, STARTING, ACTIVE, ERROR }
+data class HotspotUi(val state: HotspotState = HotspotState.OFF, val ssid: String = "", val password: String = "", val message: String = "Hotspot stopped")
+
+class MainActivity : ComponentActivity() {
+    private val permission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+        val required = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
+        val granted = grants[required] == true
+        if (granted && !isDestroyed) startHotspot()
+        else if (!isDestroyed) error = "Wi-Fi permission denied"
+    }
+    private fun requestHotspot() {
+        val required = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
+        if (checkSelfPermission(required) == PackageManager.PERMISSION_GRANTED) startHotspot()
+        else permission.launch(if (Build.VERSION.SDK_INT >= 33) arrayOf(required) else arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, required))
+    }
+    private var error by mutableStateOf("")
+    private fun startHotspot() {
+        error = ""
+        try { startForegroundService(android.content.Intent(this, HotspotService::class.java)) }
+        catch (e: RuntimeException) { error = "Unable to start service: ${e.javaClass.simpleName}" }
+    }
+    private fun stopHotspot() {
+        stopService(android.content.Intent(this, HotspotService::class.java))
+    }
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        NetworkRoutes.initialize(this)
+        setContent {
+            val service = HotspotService.instance
+            val appearance = remember { getSharedPreferences("appearance", Context.MODE_PRIVATE) }
+            var themeMode by remember { mutableStateOf(runCatching { NestThemeMode.valueOf(appearance.getString("theme", "DARK").orEmpty()) }.getOrDefault(NestThemeMode.DARK)) }
+            SwitchNestTheme(themeMode) {
+                Dashboard(service?.ui ?: if (error.isEmpty()) HotspotUi() else HotspotUi(HotspotState.ERROR, message = error), ::requestHotspot, ::stopHotspot, service?.diagnostics ?: "Not checked", service?.checking ?: false, { service?.checkNetwork() }, { ip, port -> service?.checkFtp(ip, port) }, service?.dnsStatus ?: "DNS stopped", { service?.startDns(it) }, { service?.stopDns() }, service?.detectedIp.orEmpty(), service?.hotspotIp.orEmpty(), { service?.discoverSwitch() }, { service?.detectHotspotIp() }, service?.httpStatus ?: "Local HTTP test stopped", { service?.resumeHttp() }, { service?.pauseHttp() }, themeMode, { mode -> themeMode = mode; appearance.edit().putString("theme",mode.name).apply() })
+            }
+        }
+    }
+}
+@Composable
+fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnostics: String, checking: Boolean, checkNetwork: () -> Unit, checkFtp: (String, Int) -> Unit, dnsStatus: String, startDns: (String) -> Unit, stopDns: () -> Unit, detectedIp: String, hotspotIp: String, discover: () -> Unit, detectHotspot: () -> Unit, httpStatus: String, startHttp: () -> Unit, stopHttp: () -> Unit, themeMode: NestThemeMode, changeTheme: (NestThemeMode) -> Unit) {
+    var ip by remember { mutableStateOf("") }
+    var port by remember { mutableStateOf("1337") }
+    var reconnect by remember { mutableIntStateOf(0) }
+    var discoveryRequested by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val modePrefs=remember { context.getSharedPreferences("connection_mode",0) }
+    var external by remember { mutableStateOf(modePrefs.getBoolean("pc_hotspot",false)) }
+    var modeSettings by rememberSaveable { mutableStateOf(false) }
+    var externalIp by remember { mutableStateOf("") }
+    var externalChecking by remember { mutableStateOf(false) }
+    var externalMessage by remember { mutableStateOf("") }
+    val scope=rememberCoroutineScope()
+    val cm=remember { context.getSystemService(android.net.ConnectivityManager::class.java) }
+    fun wifiAddress(): java.net.InterfaceAddress? {
+        val addresses=cm.allNetworks.filter { cm.getNetworkCapabilities(it)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)==true }.flatMap { cm.getLinkProperties(it)?.linkAddresses.orEmpty() }.filter { it.address is Inet4Address && it.address.isSiteLocalAddress && it.prefixLength in 24..30 }
+        val address=addresses.singleOrNull() ?: return null
+        return HotspotDiscovery.interfaces().map { it.second }.singleOrNull { it.address==address.address && it.networkPrefixLength.toInt()==address.prefixLength }
+    }
+    LaunchedEffect(external) {
+        while(external) {
+            externalIp=runCatching { wifiAddress()?.address?.hostAddress.orEmpty() }.getOrDefault("")
+            kotlinx.coroutines.delay(2000)
+        }
+    }
+    val ftpSource=if(external) externalIp else hotspotIp
+    val ftpActive=if(external) externalIp.isNotBlank() && hotspot.state==HotspotState.OFF else hotspot.state==HotspotState.ACTIVE
+    var ftpConnected by remember(ftpSource,ip,port,ftpActive) { mutableStateOf(false) }
+    fun findFtp() {
+        if(!external) { discoveryRequested=true;discover();return }
+        if(externalChecking || !ftpActive) return
+        externalChecking=true
+        externalMessage="Searching Wi-Fi subnet..."
+        val sourceSnapshot=externalIp
+        val current=ip to (port.toIntOrNull() ?: 1337)
+        val prefs=context.getSharedPreferences("last_ftp",0)
+        val saved=prefs.getString("endpoint","").orEmpty()
+        scope.launch {
+            val result=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching {
+                val iface=wifiAddress() ?: error("Wi-Fi interface unavailable")
+                val source=iface.address
+                check(source.hostAddress==sourceSnapshot && NetworkRoutes.wifi(source)!=null) { "Wi-Fi network changed" }
+                val hosts=HotspotDiscovery.hosts(source.address,iface.networkPrefixLength.toInt()).map { java.net.InetAddress.getByAddress(it).hostAddress }.toSet()
+                fun verify(address:String, number:Int): Boolean = address in hosts && number in 1..65535 && runCatching {
+                    FtpBrowser.list(source,java.net.InetAddress.getByName(address),number,"/")
+                }.isSuccess
+                val cached=saved.substringBeforeLast(':',"") to (saved.substringAfterLast(':',"").toIntOrNull() ?: 1337)
+                val preferred=listOf(current,cached).distinct().firstOrNull { verify(it.first,it.second) }
+                if(preferred!=null) listOf(preferred) else HotspotDiscovery.findEndpoints(iface) { true }.filter { verify(it.first,it.second) }
+            } }
+            if(external && externalIp==sourceSnapshot) {
+                val found=result.getOrDefault(emptyList())
+                if(found.size==1) {
+                    val (address,number)=found.single()
+                    ip=address;port=number.toString();reconnect++
+                    prefs.edit().putString("endpoint","$address:$number").apply()
+                    externalMessage="FTP login verified via Wi-Fi"
+                } else externalMessage=result.exceptionOrNull()?.message ?: if(found.isEmpty()) "No FTP server found" else "Multiple FTP servers found; enter IP manually"
+            }
+            externalChecking=false
+        }
+    }
+    val center=remember { TransferCenterState(context.applicationContext) }
+    val endpointPrefs=remember { context.getSharedPreferences("last_ftp",0) }
+    var manual by rememberSaveable { mutableStateOf(false) }
+    var requestedEndpoint by remember { mutableStateOf("") }
+    LaunchedEffect(diagnostics,checking) { if(!checking && requestedEndpoint.isNotBlank() && diagnostics.startsWith("FTP service found at "+requestedEndpoint+";")) { endpointPrefs.edit().putString("endpoint",requestedEndpoint).apply();requestedEndpoint="" } }
+    var showTransferHistory by remember { mutableStateOf(false) }
+    val notificationPermission=androidx.activity.compose.rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    if(showTransferHistory) AlertDialog(onDismissRequest={showTransferHistory=false},title={Text("FTP transfer history")},text={
+        Column(Modifier.heightIn(max=400.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            if(center.history.isEmpty()) Text("No recorded transfers")
+            center.history.forEach { Text(it,style=MaterialTheme.typography.bodySmall);HorizontalDivider() }
+        }
+    },confirmButton={TextButton(onClick={showTransferHistory=false}) { Text("Close") }},dismissButton={TextButton(enabled=!center.running,onClick={center.clear()}) { Text("Clear history") }})
+    LaunchedEffect(ftpSource,external) { ip = "" }
+    LaunchedEffect(checking,detectedIp,discoveryRequested) { if(discoveryRequested && !checking) { if(diagnostics.startsWith("FTP candidates:") && detectedIp.isNotBlank()) { ip=detectedIp; reconnect++ }; discoveryRequested=false } }
+    LaunchedEffect(hotspot.state) { if (hotspot.state == HotspotState.ACTIVE) detectHotspot() else if(!external) { ip = "" } }
+    val prefs = context.getSharedPreferences("hotspot", Context.MODE_PRIVATE)
+    var direct by remember { mutableStateOf(prefs.getBoolean("direct", true)) }
+    var ssid by remember { mutableStateOf(prefs.getString("ssid", "DIRECT-SN-SwitchNest").orEmpty()) }
+    var password by remember { mutableStateOf(prefs.getString("password", "").orEmpty()) }
+    val editable = hotspot.state == HotspotState.OFF || hotspot.state == HotspotState.ERROR
+    val valid = !direct || (ssid.matches(Regex("DIRECT-[A-Za-z0-9]{2}-.+")) && ssid.toByteArray().size <= 32 && password.length in 8..63 && password.all { it.code in 32..126 })
+    var tab by rememberSaveable { mutableStateOf(0) }
+    val tabs = listOf("Home","FTP","Homebrew","Settings")
+    var showCredentials by remember(hotspot.state) { mutableStateOf(false) }
+    var guide by rememberSaveable { mutableStateOf(false) }
+    var advanced by rememberSaveable { mutableStateOf(false) }
+    var setup by rememberSaveable { mutableStateOf(false) }
+    var hotspotSettings by rememberSaveable { mutableStateOf(false) }
+    var appearanceSettings by rememberSaveable { mutableStateOf(false) }
+    var helpSettings by rememberSaveable { mutableStateOf(false) }
+    var aboutSettings by rememberSaveable { mutableStateOf(false) }
+    var resetSettings by rememberSaveable { mutableStateOf(false) }
+    if(resetSettings) AlertDialog(onDismissRequest={resetSettings=false},title={Text("Reset settings?")},text={Text("Restore the default hotspot mode, Wi-Fi name and theme. The hotspot password will need to be configured again. Saved files, homebrew and FTP bookmarks will not be removed.")},confirmButton={TextButton(enabled=editable,onClick={
+        prefs.edit().remove("direct").remove("ssid").remove("password").apply()
+        direct=true;ssid="DIRECT-SN-SwitchNest";password="";ip="";port="1337";changeTheme(NestThemeMode.DARK);resetSettings=false
+    }) { Text("Reset") }},dismissButton={TextButton(onClick={resetSettings=false}) { Text("Cancel") }})
+    if(setup) AlertDialog(onDismissRequest={setup=false},title={Text("Set up your hotspot")},text={
+        Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            Text("Choose a Wi-Fi name and password. Keep Wi-Fi enabled.")
+            OutlinedTextField(value=ssid,onValueChange={ssid=it},label={Text("Wi-Fi name (DIRECT-SN-…)")},singleLine=true)
+            OutlinedTextField(value=password,onValueChange={password=it},label={Text("Password (8–63 characters)")},singleLine=true,visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation())
+            Text("Verify internet isolation before connecting your console.")
+        }
+    },confirmButton={TextButton(enabled=valid && editable,onClick={prefs.edit().putBoolean("direct",direct).putString("ssid",ssid).putString("password",password).apply();setup=false;start()}) { Text("Save and start") }},dismissButton={TextButton(onClick={setup=false}) { Text("Cancel") }})
+
+    val haptics=androidx.compose.ui.platform.LocalHapticFeedback.current
+    Scaffold(bottomBar = {
+        NavigationBar {
+            tabs.forEachIndexed { index, label ->
+                NavigationBarItem(selected = tab == index,onClick = { if(tab!=index) haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); tab = index },icon = { NestNavIcon(index) },label = { Text(label, maxLines = 1,style=MaterialTheme.typography.labelMedium) },colors=NavigationBarItemDefaults.colors(indicatorColor=MaterialTheme.colorScheme.primaryContainer,selectedIconColor=MaterialTheme.colorScheme.primary,selectedTextColor=MaterialTheme.colorScheme.primary))
+            }
+        }
+    }) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            if(tab==0 || tab==3) Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                NestPageTitle(if(tab==0) "SwitchNest" else "Settings")
+                if(tab==0) Text("Android Edition", style = MaterialTheme.typography.titleMedium)
+            }
+            androidx.compose.animation.AnimatedVisibility(visible=center.running) { Card(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=4.dp)) {
+                Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                    Text(center.label,style=MaterialTheme.typography.titleSmall)
+                    LinearProgressIndicator(progress={center.done.toFloat()/center.total.coerceAtLeast(1)},modifier=Modifier.fillMaxWidth())
+                    Row(verticalAlignment=Alignment.CenterVertically) {
+                        Text("${center.done} / ${center.total} processed",modifier=Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
+                        TextButton(onClick={tab=1;center.open()}) { Text("View transfer") }
+                    }
+                }
+            }
+            }
+            Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.TopCenter) {
+                RetainedPage(tab == 0) {
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=16.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+            if(external) Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                Text("External SwitchNest Hotspot",style=MaterialTheme.typography.titleMedium)
+                Text(if(ftpActive) "Wi-Fi address: $externalIp" else "Connect to your PC SwitchNest Wi-Fi first.")
+                Text("Verify the PC hotspot blocks console internet access. Keep mobile data enabled for homebrew downloads.")
+                Text(if(ftpConnected) "FTP connected via Wi-Fi" else externalMessage)
+            } }
+            if(!external) Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().padding(20.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                    NestStatusIcon(hotspot.state==HotspotState.ACTIVE,hotspot.state==HotspotState.ERROR)
+                    Text("Offline Hotspot",style=MaterialTheme.typography.titleMedium)
+                    Text(when(hotspot.state) { HotspotState.ACTIVE -> "Hotspot active"; HotspotState.STARTING -> "Starting hotspot…"; HotspotState.ERROR -> "Unable to start hotspot"; HotspotState.OFF -> "Hotspot stopped" },style=MaterialTheme.typography.headlineSmall,color=if(hotspot.state==HotspotState.ACTIVE) MaterialTheme.colorScheme.primary else if(hotspot.state==HotspotState.ERROR) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+                    if(hotspot.state==HotspotState.ACTIVE) {
+                        Text(hotspot.ssid)
+                        OutlinedButton(onClick={showCredentials=!showCredentials},modifier=Modifier.fillMaxWidth()) { Text(if(showCredentials) "Hide Wi-Fi details" else "Show Wi-Fi details") }
+                        if(showCredentials) WifiCredentials(hotspot.ssid,hotspot.password)
+                    }
+                    if(hotspot.state==HotspotState.STARTING) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Button(modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),onClick={
+                        haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                        if(!editable) stop() else if(!valid) setup=true else { prefs.edit().putBoolean("direct",direct).putString("ssid",ssid).putString("password",password).apply();start() }
+                    }) { Text(if(editable) "Start Hotspot" else "Stop Hotspot") }
+                    if(hotspot.state==HotspotState.ERROR) TextButton(onClick={tab=3;advanced=true}) { Text("Troubleshoot connection") }
+                    Text("Verify internet isolation before connecting your console.",style=MaterialTheme.typography.bodySmall)
+                }
+            }
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                    Text("Nintendo Switch 2",style=MaterialTheme.typography.titleLarge)
+                    Text(if(ip.isBlank()) "Waiting for FTP discovery" else "FTP address: $ip:$port")
+                    Button(onClick={findFtp()},enabled=ftpActive && !checking && !externalChecking && !center.running,modifier=Modifier.fillMaxWidth()) { Text(if(checking || externalChecking) "Checking…" else "Find My Switch IP") }
+                    Text("START THE FTP SERVER ON YOUR SWITCH 2 FIRST.",style=MaterialTheme.typography.bodySmall,color=Color(0xFFF5C66D),fontWeight=androidx.compose.ui.text.font.FontWeight.Bold)
+                    if(ftpConnected) Text("Connected to FTP server successfully",color=MaterialTheme.colorScheme.primary,style=MaterialTheme.typography.bodyMedium) else if(ip.isNotBlank()) Text("FTP connection not verified",color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
+                    if(!checking && diagnostics.startsWith("No FTP server found")) Text(diagnostics,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
+                    TextButton(onClick={manual=!manual},enabled=!center.running) { Text(if(manual) "Hide manual connection" else "Enter IP manually") }
+                    if(manual) {
+                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(value=ip,onValueChange={ip=it},label={Text("Switch IP")},singleLine=true,modifier=Modifier.weight(2f),enabled=!checking && !center.running)
+                            OutlinedTextField(value=port,onValueChange={port=it},label={Text("Port")},singleLine=true,modifier=Modifier.weight(1f),enabled=!checking && !center.running)
+                        }
+                        TextButton(enabled=!checking && !center.running && endpointPrefs.contains("endpoint"),onClick={val saved=endpointPrefs.getString("endpoint","").orEmpty();ip=saved.substringBefore(":");port=saved.substringAfter(":","1337")}) { Text("Use last successful address") }
+                        OutlinedButton(enabled=ftpActive && !checking && !externalChecking && !center.running && ip.isNotBlank() && (port.toIntOrNull() ?: 0) in 1..65535,onClick={if(external) reconnect++ else {requestedEndpoint="$ip:$port";checkFtp(ip,port.toIntOrNull() ?: 0)}}) { Text("Check FTP connection") }
+                        Text(diagnostics,style=MaterialTheme.typography.bodySmall)
+                    }
+                    if(ip.isNotBlank() && ftpActive) OutlinedButton(onClick={tab=1},modifier=Modifier.fillMaxWidth()) { Text("Open FTP Manager") }
+                }
+            }
+            OutlinedCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp)) {
+                    TextButton(onClick={guide=!guide},modifier=Modifier.fillMaxWidth()) { Text(if(guide) "Hide connection guide" else "Connection guide") }
+                    Text("IMPORTANT! READ FIRST!",modifier=Modifier.fillMaxWidth(),textAlign=androidx.compose.ui.text.style.TextAlign.Center,color=Color(0xFFF5C66D),fontWeight=androidx.compose.ui.text.font.FontWeight.Bold,style=MaterialTheme.typography.labelMedium)
+                    if(guide) {
+                        Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                            Text("1. Start SwitchNest Hotspot",style=MaterialTheme.typography.titleMedium)
+                            Text("Start the offline hotspot and verify that a test device cannot access the internet.")
+                            HorizontalDivider()
+                            Text("2. Connect your Switch 2",style=MaterialTheme.typography.titleMedium)
+                            Text("Open System Settings → Internet → Internet Settings. Select your SwitchNest Wi-Fi network and enter its password.")
+                            Text("The first connection test may fail. Continue until you see Change Settings (network settings).",color=MaterialTheme.colorScheme.tertiary)
+                            HorizontalDivider()
+                            Text("3. Configure network settings",style=MaterialTheme.typography.titleMedium)
+                            Text("Select Change Settings and enter these values:")
+                            Card(Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                                    listOf("IP address" to "Automatic","DNS" to "Automatic","Proxy settings" to "On","Server" to hotspotIp.ifEmpty { "Start hotspot first" },"Port" to "8080","Authentication" to "Off").forEach { (label,value) ->
+                                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                                            Text(label,Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
+                                            Text(value,color=MaterialTheme.colorScheme.primary,style=MaterialTheme.typography.bodyMedium)
+                                        }
+                                    }
+                                    TextButton(enabled=hotspotIp.isNotEmpty(),modifier=Modifier.fillMaxWidth(),onClick={context.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("Proxy IP",hotspotIp))}) { Text("Copy proxy IP") }
+                                }
+                            }
+                            Text("Save your settings and reconnect.")
+                            HorizontalDivider()
+                            Text("4. Start FTP server",style=MaterialTheme.typography.titleMedium)
+                            Text("Launch the FTP server on your Switch 2, then tap Find My Switch IP or enter the address manually.")
+                            HorizontalDivider()
+                            Text("5. Ready to use",style=MaterialTheme.typography.titleMedium)
+                            Text("After verifying FTP connectivity, open FTP Manager to transfer files or Homebrew to install apps.")
+                        }
+                    }
+                }
+            }
+                    }
+                }
+                RetainedPage(tab == 1) {
+                    Column(Modifier.fillMaxSize().padding(12.dp)) {
+                        key(ftpSource, ip, port, ftpActive) { FtpBrowserPanel(ftpSource, ip, port.toIntOrNull() ?: 0, ftpActive, { address, number -> ip=address; port=number.toString() }, {findFtp()}, checking || externalChecking, center, {ftpConnected=it}, reconnect) }
+                    }
+                }
+                RetainedPage(tab == 2) {
+                    Column(Modifier.fillMaxSize().padding(16.dp)) {
+                        HomebrewManagerPanel(ftpSource, ip, port.toIntOrNull() ?: 0, ftpActive && ftpConnected)
+                    }
+                }
+                RetainedPage(tab == 3) {
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+            Text("Preferences",style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary)
+            SettingsSection("Appearance","Theme and display",appearanceSettings,{appearanceSettings=!appearanceSettings}) {
+                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    NestThemeMode.values().forEach { mode ->
+                        FilterChip(selected=themeMode==mode,onClick={changeTheme(mode)},label={Text(mode.name.lowercase().replaceFirstChar { it.uppercase() })})
+                    }
+                }
+            }
+            SettingsSection("Hotspot configuration",if(direct) "Wi-Fi Direct" else "AndroidShare",hotspotSettings,{hotspotSettings=!hotspotSettings}) {
+                if(editable) {
+                    Row(verticalAlignment=Alignment.CenterVertically) { RadioButton(selected=direct,onClick={direct=true});Text("Wi-Fi Direct (preferred)") }
+                    Row(verticalAlignment=Alignment.CenterVertically) { RadioButton(selected=!direct,onClick={direct=false});Text("AndroidShare (fallback)") }
+                    if(direct) {
+                        OutlinedTextField(value=ssid,onValueChange={ssid=it},label={Text("Wi-Fi name")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                        OutlinedTextField(value=password,onValueChange={password=it},label={Text("Password (8–63 ASCII characters)")},singleLine=true,modifier=Modifier.fillMaxWidth(),visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation())
+                        if(!valid) Text("Use DIRECT-XX-… for the name and a valid password.",style=MaterialTheme.typography.bodySmall)
+                    }
+                    Button(enabled=valid,onClick={prefs.edit().putBoolean("direct",direct).putString("ssid",ssid).putString("password",password).apply();hotspotSettings=false}) { Text("Save hotspot settings") }
+                } else Text("Stop the hotspot to change its configuration.")
+            }
+            Text("Connection and support",style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary)
+            SettingsSection("Advanced Settings",if(external) "PC Hotspot" else "Android Hotspot",modeSettings,{modeSettings=!modeSettings}) {
+                Text("Connection mode",style=MaterialTheme.typography.titleSmall)
+                val canChange=hotspot.state==HotspotState.OFF && !center.running && !externalChecking && !checking
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    RadioButton(selected=!external,enabled=canChange,onClick={external=false;modePrefs.edit().putBoolean("pc_hotspot",false).apply()})
+                    Column { Text("Android Hotspot");Text("Default · Use your phone as an offline hotspot.",style=MaterialTheme.typography.bodySmall) }
+                }
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    RadioButton(selected=external,enabled=canChange,onClick={external=true;modePrefs.edit().putBoolean("pc_hotspot",true).apply()})
+                    Column { Text("PC Hotspot");Text("Connect through SwitchNest AIO on your PC.",style=MaterialTheme.typography.bodySmall) }
+                }
+                if(!canChange) Text("Stop the hotspot and finish active transfers or discovery before changing mode.",style=MaterialTheme.typography.bodySmall)
+            }
+            SettingsSection("Advanced diagnostics","Manual FTP and network tools",advanced,{advanced=!advanced}) {
+                Text(hotspot.message)
+                Text("Gateway: "+hotspotIp.ifEmpty { "Not detected" })
+                if(hotspot.state==HotspotState.ACTIVE) {
+                    OutlinedButton(onClick=checkNetwork,enabled=!checking) { Text("DNS / network diagnostics") }
+                    Text("FTP discovery checks ports 1337 and 5000.")
+                    OutlinedTextField(value=ip,onValueChange={ip=it},label={Text("Switch 2 IPv4 address")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                    OutlinedTextField(value=port,onValueChange={port=it},label={Text("FTP port")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                    OutlinedButton(onClick={checkFtp(ip,port.toIntOrNull() ?: 0)},enabled=!checking && ip.isNotBlank() && (port.toIntOrNull() ?: 0) in 1..65535) { Text("Check Switch FTP") }
+                    Text(diagnostics)
+                    OutlinedButton(onClick=detectHotspot) { Text("Detect hotspot IPv4") }
+                    OutlinedButton(onClick=startHttp) { Text("Restart compatibility responder") }
+                    Text(httpStatus)
+                } else Text("Start the hotspot to run network diagnostics.")
+            }
+            SettingsSection("Troubleshooting","Connection help and common issues",helpSettings,{helpSettings=!helpSettings}) {
+                Text("Keep Wi-Fi enabled. If Wi-Fi Direct fails, stop the hotspot and try AndroidShare.")
+                Text("Verify internet isolation using a test client before connecting your console.")
+                Text("If FTP discovery fails, check that the Switch 2 FTP server is running and both devices use the same hotspot.")
+                TextButton(onClick={guide=true;tab=0}) { Text("Open connection guide") }
+            }
+            Text("Transfers",style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary)
+            OutlinedButton(onClick={showTransferHistory=true},modifier=Modifier.fillMaxWidth()) { Text("FTP transfer history") }
+            if(Build.VERSION.SDK_INT>=33) OutlinedButton(onClick={notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)},modifier=Modifier.fillMaxWidth()) { Text("Allow transfer notifications") }
+            Text("Transfers continue while navigating tabs. Closing or recreating the app may interrupt them.",style=MaterialTheme.typography.bodySmall)
+            Text("Application",style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary)
+            SettingsSection("About SwitchNest","Version "+BuildConfig.VERSION_NAME,aboutSettings,{aboutSettings=!aboutSettings}) {
+                Text("SwitchNest Android",style=MaterialTheme.typography.titleLarge)
+                Text("Offline hotspot, FTP Manager and Homebrew Manager for Nintendo Switch 2.")
+                Text("Version: "+BuildConfig.VERSION_NAME)
+                Text("Build: "+BuildConfig.GIT_COMMIT,style=MaterialTheme.typography.bodySmall)
+                Text("FTP is unencrypted. Internet isolation must be verified on your device.",style=MaterialTheme.typography.bodySmall)
+            }
+            OutlinedButton(enabled=editable,onClick={resetSettings=true},modifier=Modifier.fillMaxWidth()) { Text("Reset preferences") }
+            if(!editable) Text("Stop the hotspot before resetting preferences.",style=MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Keep managers composed so navigation does not dispose active transfer scopes.
+// Hidden pages are not placed, so their ordinary controls cannot receive touches.
+@Composable
+private fun RetainedPage(visible: Boolean, content: @Composable () -> Unit) {
+    Layout(content = content, modifier = if (visible) Modifier.widthIn(max=1000.dp).fillMaxSize() else Modifier.size(0.dp)) { measurables, constraints ->
+        if (visible) {
+            val children = measurables.map { it.measure(constraints) }
+            layout(constraints.maxWidth,constraints.maxHeight) { children.forEach { it.placeRelative(0,0) } }
+        } else {
+            layout(0,0) {}
+        }
+    }
+}
+
+@Composable
+fun WifiCredentials(ssid: String, password: String) {
+    val context = LocalContext.current
+    var show by remember(ssid, password) { mutableStateOf(false) }
+    var expanded by remember(ssid, password) { mutableStateOf(false) }
+    val qr = remember(ssid, password) { runCatching { WifiQr.bitmap(ssid, password).asImageBitmap() }.getOrNull() }
+    fun copy(label: String, value: String) {
+        val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText(label, value))
+    }
+    Text("SSID: $ssid")
+    OutlinedButton(onClick = { copy("SSID", ssid) }) { Text("Copy SSID") }
+    Text("Password: " + if (show) password else "••••••••")
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = { show = !show }) { Text(if (show) "Hide" else "Show") }
+        OutlinedButton(onClick = { copy("Wi-Fi password", password) }) { Text("Copy password") }
+    }
+    if (qr != null) {
+        Image(qr, contentDescription = "Wi-Fi connection QR code", modifier = Modifier.size(200.dp))
+        OutlinedButton(onClick = { expanded = true }) { Text("Enlarge QR code") }
+        Text("Scan with your phone camera to connect.")
+        if (expanded) AlertDialog(onDismissRequest = { expanded = false }, title = { Text("Scan to connect") }, text = { Image(qr, contentDescription = "Wi-Fi QR code", modifier = Modifier.fillMaxWidth().aspectRatio(1f)) }, confirmButton = { TextButton(onClick = { expanded = false }) { Text("Close") } })
+    } else Text("QR code unavailable")
+}
+
+@Composable
+private fun SettingsSection(title:String,subtitle:String,expanded:Boolean,toggle:()->Unit,content:@Composable ColumnScope.()->Unit) {
+    OutlinedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick=toggle,modifier=Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(title,style=MaterialTheme.typography.titleMedium)
+                        Text(subtitle,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    NestChevron(expanded)
+                }
+            }
+            if(expanded) { HorizontalDivider();content() }
+        }
+    }
+}
