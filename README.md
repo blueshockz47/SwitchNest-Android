@@ -130,3 +130,11 @@ Independent community project. Not affiliated with or endorsed by Nintendo.
 Copyright © 2026 SwitchNest Android contributors. Original application code is licensed under the GNU General Public License, version 3. See [LICENSE](LICENSE). Third-party components retain their respective licenses. The software is provided without warranty, as described in the license.
 
 Application source is available on the [develop branch](https://github.com/blueshockz47/SwitchNest-Android/tree/develop).
+
+## ☕ Support My Work
+
+Enjoying this project? If you would like to support my continued development, hardware testing and build infrastructure, consider buying me a coffee.
+
+[![Buy me a coffee on Ko-fi](https://img.shields.io/badge/Ko--fi-Buy%20me%20a%20coffee-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/blueshockz47)
+
+Contributions are entirely optional. This project remains free. Thank you for your support!
