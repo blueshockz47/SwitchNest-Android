@@ -368,6 +368,7 @@ fun Dashboard(hotspot: HotspotUi, start: () -> Unit, stop: () -> Unit, diagnosti
             if(Build.VERSION.SDK_INT>=33) OutlinedButton(onClick={notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)},modifier=Modifier.fillMaxWidth()) { Text("Allow transfer notifications") }
             Text("Transfers continue while navigating tabs. Closing or recreating the app may interrupt them.",style=MaterialTheme.typography.bodySmall)
             Text("Application",style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary)
+            AppUpdateSetting()
             SettingsSection("About SwitchNest","Version "+BuildConfig.VERSION_NAME,aboutSettings,{aboutSettings=!aboutSettings}) {
                 Text("SwitchNest Android",style=MaterialTheme.typography.titleLarge)
                 Text("Offline hotspot, FTP Manager and Homebrew Manager for Nintendo Switch 2.")

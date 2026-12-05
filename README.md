@@ -115,6 +115,14 @@ Open **Settings → Advanced Settings → PC Hotspot**. Join the existing Switch
 - CI APKs may be debug-signed; updates require the same signing key. Back up app data before uninstalling.
 - Background checks depend on Android scheduling and permissions.
 
+## Preview: original app icons and APK updates
+
+The Homebrew catalog shows original icons for supported projects where
+available, with category icons as a fallback. **Settings → Check for app
+updates** checks this project's GitHub releases and hands verified updates
+to Android's installer. A newer APK must use the same signing key as the
+installed build. See [APK publishing and update steps](docs/GITHUB-APK-UPDATES.md).
+
 ## Feedback and development
 
 Report device model, Android version, app version, connection mode and reproduction steps. Remove passwords, private network details and other sensitive information from logs and screenshots.

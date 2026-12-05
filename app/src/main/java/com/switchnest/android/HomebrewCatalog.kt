@@ -250,7 +250,12 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
     var toolsExpanded by remember { mutableStateOf(false) }
     var details by remember { mutableStateOf<HomebrewEntry?>(null) }
     details?.let { entry ->
-        AlertDialog(onDismissRequest={details=null},title={Text(entry.name)},text={
+        AlertDialog(onDismissRequest={details=null},title={
+            Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                HomebrewArtwork(entry)
+                Text(entry.name, modifier=Modifier.weight(1f))
+            }
+        },text={
             Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 Text(entry.category+" • "+entry.source)
                 Text(entry.repository.ifBlank { "Repository not yet identified" })
@@ -500,7 +505,10 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
                     val tint=when(entry.category.lowercase()) { "emulation" -> androidx.compose.ui.graphics.Color(0xFFC084FC); "games" -> androidx.compose.ui.graphics.Color(0xFF54E6A6); "tools" -> androidx.compose.ui.graphics.Color(0xFF60A5FA); else -> MaterialTheme.colorScheme.tertiary }
                     Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) { Text(when(entry.category.lowercase()) { "emulation" -> "🕹"; "games" -> "🎮"; "tools" -> "⚙"; "streaming" -> "▣"; "media" -> "♫"; else -> "◆" },color=tint); Text(entry.category.uppercase(),color=tint,style=MaterialTheme.typography.labelMedium) }
                     Text(if(seen.isNotBlank()) "Release: "+seen else "Release not checked",style=MaterialTheme.typography.labelSmall)
-                    Text(entry.name,style=MaterialTheme.typography.titleMedium,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        HomebrewArtwork(entry)
+                        Text(entry.name,modifier=Modifier.weight(1f),style=MaterialTheme.typography.titleMedium,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    }
                     Text(entry.category+" • "+entry.source,style=MaterialTheme.typography.labelSmall)
                     if(installed.isNotEmpty()) Text("Recorded installed",color=MaterialTheme.colorScheme.primary,style=MaterialTheme.typography.labelMedium)
                     if(installed.any { seen.isNotBlank() && it.tag!=seen }) Text("Release differs: "+seen,color=MaterialTheme.colorScheme.tertiary,style=MaterialTheme.typography.labelSmall)

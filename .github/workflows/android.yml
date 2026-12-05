@@ -1,7 +1,7 @@
 name: Android CI
 on:
   push:
-    branches: [main, develop]
+    branches: [main, develop, preview/homebrew-icons-apk-updates]
   pull_request:
   workflow_dispatch:
 permissions:
