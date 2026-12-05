@@ -240,7 +240,31 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
     var message by remember { mutableStateOf("") }
     var snapshot by remember { mutableStateOf(CommunityCache.Snapshot(CommunityDiscovery.Result(emptyList(),emptyList(),emptyList()),0)) }
     val discovered = snapshot.result
-    LaunchedEffect(Unit) { snapshot = withContext(Dispatchers.IO) { CommunityCache.read(context) }; if(System.currentTimeMillis()-snapshot.checked>86400000L) { runCatching { withContext(Dispatchers.IO) { CommunityCache.refresh(context) } }.onSuccess { snapshot=it } } }
+    val dailyPrefs = remember { CatalogSchedule.prefs(context) }
+    var releaseRefresh by remember { mutableIntStateOf(0) }
+    DisposableEffect(context) {
+        val communityPrefs = CommunityCache.prefs(context)
+        val catalogListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == "snapshot") scope.launch {
+                snapshot = withContext(Dispatchers.IO) { CommunityCache.read(context) }
+            }
+        }
+        val releaseListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == "last_check") releaseRefresh++
+        }
+        communityPrefs.registerOnSharedPreferenceChangeListener(catalogListener)
+        dailyPrefs.registerOnSharedPreferenceChangeListener(releaseListener)
+        onDispose {
+            communityPrefs.unregisterOnSharedPreferenceChangeListener(catalogListener)
+            dailyPrefs.unregisterOnSharedPreferenceChangeListener(releaseListener)
+        }
+    }
+    LaunchedEffect(Unit) {
+        snapshot = withContext(Dispatchers.IO) { CommunityCache.read(context) }
+        runCatching { withContext(Dispatchers.IO) { CommunityCache.refreshIfStale(context) } }
+            .onSuccess { snapshot=it }
+    }
+
     var discovering by remember { mutableStateOf(false) }
     var showSources by remember { mutableStateOf(false) }
     val customSnapshot=custom.toList()
@@ -506,7 +530,7 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
             items(section.entries,key=HomebrewPresentation::key) { entry ->
                 val key=entry.repository.lowercase(java.util.Locale.ROOT)
                 val installed=recorded[key].orEmpty()
-                val seen=CatalogSchedule.prefs(context).getString("latest:"+key,"").orEmpty()
+                val seen=remember(key,releaseRefresh) { dailyPrefs.getString("latest:"+key,"").orEmpty() }
                 OutlinedCard(onClick={details=entry},colors=CardDefaults.outlinedCardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerHigh),border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)) {
                     Column(Modifier.fillMaxWidth().padding(10.dp).heightIn(min=108.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                         val tint=when(entry.category.lowercase()) { "emulation" -> androidx.compose.ui.graphics.Color(0xFFC084FC); "games" -> androidx.compose.ui.graphics.Color(0xFF54E6A6); "tools" -> androidx.compose.ui.graphics.Color(0xFF60A5FA); else -> MaterialTheme.colorScheme.tertiary }

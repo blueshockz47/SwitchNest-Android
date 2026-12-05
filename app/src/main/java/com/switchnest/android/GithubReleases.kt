@@ -4,6 +4,8 @@ import org.json.JSONObject
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 
+internal class GithubRateLimited : IllegalStateException("GitHub access restricted or rate limit reached. Try again later.")
+
 data class ReleaseAsset(val name: String, val size: Long, val url: String, val digest: String = "")
 data class HomebrewRelease(val tag: String, val published: String, val notes: String, val assets: List<ReleaseAsset>, val prerelease: Boolean = false)
 object GithubReleases {
@@ -41,7 +43,7 @@ object GithubReleases {
             when (code) {
                 200 -> Unit
                 404 -> error("No public stable release found")
-                403, 429 -> error("GitHub access restricted or rate limit reached. Try again later.")
+                403, 429 -> throw GithubRateLimited()
                 else -> error("GitHub returned HTTP $code")
             }
             val bytes = java.io.ByteArrayOutputStream()

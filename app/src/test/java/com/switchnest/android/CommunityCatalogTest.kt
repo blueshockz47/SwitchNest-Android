@@ -11,7 +11,7 @@ class CommunityCatalogTest {
         }
     }
     @Test fun curatedCatalog() {
-        assertEquals(35,HomebrewCatalog.starter.size)
+        assertEquals(38,HomebrewCatalog.starter.size)
         assertEquals(2,HomebrewCatalog.starter.count { it.repository.isBlank() })
         val repos=HomebrewCatalog.starter.map { it.repository }.filter { it.isNotBlank() }
         assertTrue(repos.all { HomebrewCatalog.validRepository(it) })

@@ -5,11 +5,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 object CommunityCache {
+    fun prefs(context: Context) = context.getSharedPreferences("community_cache",Context.MODE_PRIVATE)
     private val sources = setOf("BrewStore","i2zs")
     data class Snapshot(val result:CommunityDiscovery.Result,val checked:Long)
     private fun empty() = Snapshot(CommunityDiscovery.Result(emptyList(),emptyList(),emptyList()),0)
     fun read(context:Context):Snapshot = runCatching {
-        val raw=context.getSharedPreferences("community_cache",Context.MODE_PRIVATE).getString("snapshot","").orEmpty()
+        val raw=prefs(context).getString("snapshot","").orEmpty()
         require(raw.length<=1024*1024)
         val obj=JSONObject(raw)
         val entries=obj.getJSONArray("entries")
@@ -37,6 +38,10 @@ object CommunityCache {
         val posts=if(fresh.warnings.any { it.startsWith("Reddit",true) }) old.posts else fresh.posts
         return CommunityDiscovery.Result(rows,posts,fresh.warnings)
     }
+    @Synchronized fun refreshIfStale(context: Context): Snapshot {
+        val snapshot = read(context)
+        return if (CatalogDailyPlan.isStale(snapshot.checked,System.currentTimeMillis())) refresh(context) else snapshot
+    }
     @Synchronized fun refresh(context:Context):Snapshot {
         val fresh=CommunityDiscovery.discover()
         val result=merge(read(context).result,fresh)
@@ -47,7 +52,7 @@ object CommunityCache {
         result.posts.forEach { posts.put(JSONObject().put("title",it.title).put("url",it.url)) }
         val raw=JSONObject().put("entries",entries).put("posts",posts).put("checked",checked).toString()
         check(raw.length<=1024*1024)
-        check(context.getSharedPreferences("community_cache",Context.MODE_PRIVATE).edit().putString("snapshot",raw).commit()) { "Unable to save catalog cache" }
+        check(prefs(context).edit().putString("snapshot",raw).commit()) { "Unable to save catalog cache" }
         return Snapshot(result,checked)
     }
 }

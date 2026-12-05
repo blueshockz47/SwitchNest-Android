@@ -9,6 +9,7 @@ import java.net.URLConnection
 
 object NetworkRoutes {
     @Volatile private var manager: ConnectivityManager? = null
+    private val boundInternet = ThreadLocal<Network>()
     fun initialize(context: Context) { manager = context.applicationContext.getSystemService(ConnectivityManager::class.java) }
     fun wifi(source: InetAddress): Network? {
         val cm = manager ?: return null
@@ -17,7 +18,16 @@ object NetworkRoutes {
                 cm.getLinkProperties(n)?.linkAddresses?.any { it.address == source } == true
         }
     }
+    /** Hold background catalog requests to the network checked at job start. */
+    fun <T> onInternetNetwork(network: Network, block: () -> T): T {
+        val previous = boundInternet.get()
+        boundInternet.set(network)
+        return try { block() } finally {
+            if (previous == null) boundInternet.remove() else boundInternet.set(previous)
+        }
+    }
     fun internet(url: URL): URLConnection {
+        boundInternet.get()?.let { return it.openConnection(url) }
         val cm = manager ?: return url.openConnection()
         val networks = cm.allNetworks.filter { n ->
             val c = cm.getNetworkCapabilities(n)

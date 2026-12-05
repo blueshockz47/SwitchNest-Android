@@ -113,7 +113,7 @@ Open **Settings → Advanced Settings → PC Hotspot**. Join the existing Switch
 - Homebrew is third-party software. Published SHA-256 digests are checked when available, but do not establish publisher trust.
 - Guarded updates, backups and recovery are available for supported installations. Release differences do not necessarily indicate newer versions.
 - CI APKs may be debug-signed; updates require the same signing key. Back up app data before uninstalling.
-- Background checks depend on Android scheduling and permissions.
+- Homebrew checks its sources daily by default on validated, unmetered Wi-Fi. Each run checks release metadata for up to 20 repos, with featured apps first and the rest rotating. Android may defer checks for battery or network conditions. Change or disable the schedule from the Homebrew overflow menu. Nothing is downloaded or installed automatically.
 
 ## Preview: original app icons and APK updates
 

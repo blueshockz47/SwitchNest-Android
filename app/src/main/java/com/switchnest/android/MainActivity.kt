@@ -65,6 +65,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         NetworkRoutes.initialize(this)
+        CatalogSchedule.configure(applicationContext, replace = false)
         setContent {
             val service = HotspotService.instance
             val appearance = remember { getSharedPreferences("appearance", Context.MODE_PRIVATE) }
