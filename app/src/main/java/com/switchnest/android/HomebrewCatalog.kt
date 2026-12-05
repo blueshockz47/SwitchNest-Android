@@ -21,9 +21,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
 
-data class HomebrewEntry(val name: String, val repository: String, val category: String, val source: String = "Curated")
 object HomebrewCatalog {
-    val starter = listOf(
+    val starter = HomebrewPresentation.publishedSwitchNest + listOf(
         HomebrewEntry("RetroArch", "NerdsMcGee/retroarch-s2", "Emulation"),
         HomebrewEntry("SW2NES", "Rodpad/SW2NES", "Emulation"),
         HomebrewEntry("SW2SNES", "Rodpad/SW2SNES", "Emulation"),
@@ -245,7 +244,7 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
     var discovering by remember { mutableStateOf(false) }
     var showSources by remember { mutableStateOf(false) }
     val customSnapshot=custom.toList()
-    val entries=remember(customSnapshot,discovered.entries) { (HomebrewCatalog.starter+customSnapshot+discovered.entries).distinctBy { it.repository.ifBlank { it.name }.lowercase(java.util.Locale.ROOT) } }
+    val entries=remember(customSnapshot,discovered.entries) { HomebrewPresentation.merge(HomebrewCatalog.starter,customSnapshot,discovered.entries) }
     val visible=remember(entries,query,category) { HomebrewCatalog.filter(entries,query,category) }
     var toolsExpanded by remember { mutableStateOf(false) }
     var details by remember { mutableStateOf<HomebrewEntry?>(null) }
@@ -447,6 +446,7 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
     val installedOnly = false
     val recorded=remember(receipts) { receipts.groupBy { it.repo.lowercase(java.util.Locale.ROOT) to it.target }.values.mapNotNull { it.lastOrNull() }.filter { !it.removed }.groupBy { it.repo.lowercase(java.util.Locale.ROOT) } }
     val shown=remember(visible,installedOnly,recorded) { visible.filter { !installedOnly || recorded.containsKey(it.repository.lowercase(java.util.Locale.ROOT)) } }
+    val sections=remember(shown,category) { HomebrewPresentation.sections(shown,category) }
     var categoryMenu by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
     Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) { NestPageTitle("Homebrew Store + Manager",Modifier.weight(1f)); TextButton(onClick={toolsExpanded=!toolsExpanded}) { Text("⋮") } }
@@ -496,23 +496,31 @@ fun HomebrewManagerPanel(sourceIp: String, targetIp: String, port: Int, active: 
                 }
             }
         }
-        items(shown,key={it.repository.ifBlank { it.name }.lowercase(java.util.Locale.ROOT)}) { entry ->
-            val key=entry.repository.lowercase(java.util.Locale.ROOT)
-            val installed=recorded[key].orEmpty()
-            val seen=CatalogSchedule.prefs(context).getString("latest:"+key,"").orEmpty()
-            OutlinedCard(onClick={details=entry},colors=CardDefaults.outlinedCardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerHigh),border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)) {
-                Column(Modifier.fillMaxWidth().padding(10.dp).heightIn(min=108.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                    val tint=when(entry.category.lowercase()) { "emulation" -> androidx.compose.ui.graphics.Color(0xFFC084FC); "games" -> androidx.compose.ui.graphics.Color(0xFF54E6A6); "tools" -> androidx.compose.ui.graphics.Color(0xFF60A5FA); else -> MaterialTheme.colorScheme.tertiary }
-                    Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) { Text(when(entry.category.lowercase()) { "emulation" -> "🕹"; "games" -> "🎮"; "tools" -> "⚙"; "streaming" -> "▣"; "media" -> "♫"; else -> "◆" },color=tint); Text(entry.category.uppercase(),color=tint,style=MaterialTheme.typography.labelMedium) }
-                    Text(if(seen.isNotBlank()) "Release: "+seen else "Release not checked",style=MaterialTheme.typography.labelSmall)
-                    Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                        HomebrewArtwork(entry)
-                        Text(entry.name,modifier=Modifier.weight(1f),style=MaterialTheme.typography.titleMedium,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                    }
-                    Text(entry.category+" • "+entry.source,style=MaterialTheme.typography.labelSmall)
-                    if(installed.isNotEmpty()) Text("Recorded installed",color=MaterialTheme.colorScheme.primary,style=MaterialTheme.typography.labelMedium)
-                    if(installed.any { seen.isNotBlank() && it.tag!=seen }) Text("Release differs: "+seen,color=MaterialTheme.colorScheme.tertiary,style=MaterialTheme.typography.labelSmall)
+        for (section in sections) {
+            section.title?.let { heading ->
+                item(key="section:$heading",span={GridItemSpan(maxLineSpan)}) {
+                    Text(heading,Modifier.fillMaxWidth().padding(top=8.dp,bottom=3.dp),
+                        color=MaterialTheme.colorScheme.primary,style=MaterialTheme.typography.titleMedium)
+                }
+            }
+            items(section.entries,key=HomebrewPresentation::key) { entry ->
+                val key=entry.repository.lowercase(java.util.Locale.ROOT)
+                val installed=recorded[key].orEmpty()
+                val seen=CatalogSchedule.prefs(context).getString("latest:"+key,"").orEmpty()
+                OutlinedCard(onClick={details=entry},colors=CardDefaults.outlinedCardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerHigh),border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)) {
+                    Column(Modifier.fillMaxWidth().padding(10.dp).heightIn(min=108.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                        val tint=when(entry.category.lowercase()) { "emulation" -> androidx.compose.ui.graphics.Color(0xFFC084FC); "games" -> androidx.compose.ui.graphics.Color(0xFF54E6A6); "tools" -> androidx.compose.ui.graphics.Color(0xFF60A5FA); else -> MaterialTheme.colorScheme.tertiary }
+                        Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) { Text(when(entry.category.lowercase()) { "emulation" -> "🕹"; "games" -> "🎮"; "tools" -> "⚙"; "streaming" -> "▣"; "media" -> "♫"; else -> "◆" },color=tint); Text(entry.category.uppercase(),color=tint,style=MaterialTheme.typography.labelMedium) }
+                        Text(if(seen.isNotBlank()) "Release: "+seen else "Release not checked",style=MaterialTheme.typography.labelSmall)
+                        Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                            HomebrewArtwork(entry)
+                            Text(entry.name,modifier=Modifier.weight(1f),style=MaterialTheme.typography.titleMedium,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        }
+                        Text(entry.category+" • "+entry.source,style=MaterialTheme.typography.labelSmall)
+                        if(installed.isNotEmpty()) Text("Recorded installed",color=MaterialTheme.colorScheme.primary,style=MaterialTheme.typography.labelMedium)
+                        if(installed.any { seen.isNotBlank() && it.tag!=seen }) Text("Release differs: "+seen,color=MaterialTheme.colorScheme.tertiary,style=MaterialTheme.typography.labelSmall)
 
+                    }
                 }
             }
         }

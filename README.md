@@ -118,7 +118,8 @@ Open **Settings → Advanced Settings → PC Hotspot**. Join the existing Switch
 ## Preview: original app icons and APK updates
 
 The Homebrew catalog shows original icons for supported projects where
-available, with category icons as a fallback. **Settings → Check for app
+available, with category icons as a fallback. In **Homebrew → All**, published
+SwitchNest apps are listed first; they still appear in their own categories. **Settings → Check for app
 updates** checks this project's GitHub releases and hands verified updates
 to Android's installer. A newer APK must use the same signing key as the
 installed build. See [APK publishing and update steps](docs/GITHUB-APK-UPDATES.md).

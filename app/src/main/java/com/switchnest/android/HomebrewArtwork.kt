@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,7 +35,6 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.URL
-import java.util.Locale
 import javax.net.ssl.HttpsURLConnection
 
 internal object ArtworkCache {
@@ -186,11 +184,7 @@ fun HomebrewArtwork(entry: HomebrewEntry, modifier: Modifier = Modifier) {
                     contentScale = ContentScale.Fit
                 )
             } else {
-                Text(
-                    entry.name.trim().take(2).uppercase(Locale.ROOT),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                HomebrewCategoryIcon(entry.category)
             }
         }
     }
